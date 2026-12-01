@@ -1,6 +1,14 @@
 = Changelog
 :toclevels: 3
 
+== 2026-12-01
+
+=== Harness 0.6.0 session doors
+
+* `profiles/harness/0.6.0.json` maps list, peek, spawn, prompt, steer, interrupt, wait, approve, and complete to the harness MCP tools.
+* `layer=mcp` is the first door. The launch command recorded on the profile is `harness mcp {chatRoot}`.
+* Each operation also keeps the matching `harness` CLI, which resolve uses only when the MCP tool is absent.
+
 == 2026-11-15
 
 === README contents list

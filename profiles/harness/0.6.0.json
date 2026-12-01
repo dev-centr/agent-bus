@@ -1,0 +1,61 @@
+{
+  "app": "harness",
+  "version": "0.6.0",
+  "launch": ["harness", "mcp", "{chatRoot}"],
+  "operations": {
+    "list-nodes": {
+      "mcp": "harness_list",
+      "cli": ["harness", "graph", "{chatRoot}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "peek-node": {
+      "mcp": "harness_peek",
+      "cli": ["harness", "peek", "{chatRoot}", "--node={nodeId}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "spawn-node": {
+      "mcp": "harness_spawn",
+      "cli": ["harness", "spawn", "{chatRoot}", "--parent={parentId}", "--type={type}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "prompt-node": {
+      "mcp": "harness_prompt",
+      "cli": ["harness", "prompt", "{chatRoot}", "--node={nodeId}", "--text={text}", "--caller=ext:agent-bus"],
+      "hack": null,
+      "worst_case": null
+    },
+    "steer-turn": {
+      "mcp": "harness_steer",
+      "cli": ["harness", "steer", "{chatRoot}", "--node={nodeId}", "--text={text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "interrupt-turn": {
+      "mcp": "harness_interrupt",
+      "cli": ["harness", "interrupt", "{chatRoot}", "--node={nodeId}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "wait-node": {
+      "mcp": "harness_wait",
+      "cli": ["harness", "wait", "{chatRoot}", "--node={nodeId}", "--target={target}", "--mode={mode}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "approve-action": {
+      "mcp": "harness_approve",
+      "cli": ["harness", "approve", "{chatRoot}", "--node={nodeId}", "--decision={decision}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "complete-turn": {
+      "mcp": "harness_complete",
+      "cli": ["harness", "complete", "{chatRoot}", "--node={nodeId}", "--summary={summary}"],
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}
