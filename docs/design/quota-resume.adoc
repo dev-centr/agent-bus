@@ -1,0 +1,65 @@
+= Quota resume
+:toc: macro
+:toclevels: 2
+
+toc::[]
+
+== Problem
+
+On 2026-11-30 at 01:50 (America/Chicago) the Grok Bot usage window ran out. Work in several chats stopped and stayed stopped for five days, until a person came back. Cursor and Antigravity windows have the same shape. Ryan asked for a tool that submits new prompts by conversation id when a window resets, so the windows are used while he sleeps.
+
+== Where it lives, and why
+
+`quota-resume` is a subcommand of `agent-bus`, not a new tool.
+
+* It needs the doors. The re-prompt is an ACP session or a harness CLI call, and agent-bus already resolves which door a harness release has.
+* It needs the ACP client, which now lives in agent-bus. A sibling tool would either copy it or shell out to agent-bus for every step.
+* `dev-centr/routine-timer` already hands due work to `agent-bus submit`. With the ACP door in place, a routine whose target operation is `acp-session-prompt` resumes a session through the same path. quota-resume is the light case: a short machine-local queue with no GitHub claim protocol and no presence check, because an ACP or CLI door starts its own process.
+
+== Registry and state
+
+* Registry: JSON5, edited by people and agents, checked against `schemas/quota-resume/quota-resume.schema.json`. Default path `%LOCALAPPDATA%\AgentWorkspace\coordination\agent-bus\quota-resume.json5`, or `$XDG_STATE_HOME/agent-bus/quota-resume.json5`, or `AGENT_BUS_QUOTA_RESUME`, or `--registry`.
+* State: `quota-resume.state.json` beside it, written only by agent-bus, so the registry keeps its comments. State is keyed by entry id and `queued_at`. Changing `queued_at` re-queues the entry.
+
+Windows:
+
+* `at`: a known reset time.
+* `rolling`: reset *hours* after `queued_at`.
+* `weekly`: a weekday and time, in a fixed offset or the machine's local zone.
+
+An entry is due when its first reset after `queued_at` has passed, it is not done, it has not used up `max_attempts` failed tries or `max_quota_hits` quota answers, and `every_minutes` have passed since the last try. A quota answer (the harness says the window is still spent) waits and tries again. A login error counts as a failed try and is reported. A retry of a new session reuses the session the first try opened.
+
+== Doors
+
+* `acp` doors run the ACP session in-process: initialize, then session/load (or session/new), then session/prompt. Permission requests get the entry's `permission` answer, which defaults to `reject`. A turn longer than `timeout_seconds` is cancelled with session/cancel.
+* `cli` doors run the profile's command line, with placeholders filled one argument at a time, in the entry's `cwd`.
+* `mcp`, `hack`, and `worst_case` doors are refused. quota-resume never writes a harness database.
+
+Grok Bot has no external door. An entry with `app: "grok-bot"` is listed and never run. Grok-side resume is a Grok Bot routine (a one-shot scheduled run that carries the resume prompt), set up from inside Grok Bot.
+
+== Scheduling
+
+`check` only reports. `run` does the work. A lock file (`quota-resume.json5.lock`) stops two runs from overlapping for up to three hours.
+
+Run it every 15 minutes from the shared timer. Until `routine-timer` has a plain "run this command" job, the machine scheduler is the fallback. These are the commands to register. Nothing registers them for you.
+
+Windows Task Scheduler (per user, only while logged on):
+
+[source,powershell]
+----
+schtasks /Create /TN "agent-bus quota-resume" /SC MINUTE /MO 15 /TR "\"%USERPROFILE%\.local\bin\agent-bus.exe\" --profiles Z:\code\github.com\dev-centr\agent-bus\profiles quota-resume run"
+----
+
+cron:
+
+[source,shell]
+----
+*/15 * * * * agent-bus --profiles "$HOME/code/github.com/dev-centr/agent-bus/profiles" quota-resume run >> "$HOME/.local/state/agent-bus/quota-resume.log" 2>&1
+----
+
+== Not done yet
+
+* End-to-end runs against Cursor wait on `cursor-agent login`. Initialize already works. session/new answers auth required until the CLI is logged in.
+* The `agy` CLI doors are copied from its help text and have not been run.
+* Quota answers are detected by phrases in the agent's reply or error. Each harness's real wording should be added to `quotaPhrases` when it is first seen.
+* A `routine-timer` schedule kind for "when the window resets" would let the shared ledger own these entries.

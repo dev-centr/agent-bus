@@ -1,6 +1,21 @@
 = Changelog
 :toclevels: 3
 
+== 2026-12-05
+
+=== ACP door and quota resume (0.3.0)
+
+* New door kind `acp`, after the harness MCP and before the CLI wrapper. The profile sets `acp_launch`; each operation names a flow: `session/new`, `session/load`, `session/prompt`, `session/cancel`, or `session/list`.
+* agent-bus is a generic ACP client (JSON-RPC 2.0 over stdio). It answers `session/request_permission` with `--permission` (default `reject`), refuses file and terminal requests, ignores history replayed by `session/load`, and sends `session/cancel` when `--timeout` passes.
+* `acp_auth_method` lets a profile name the method that reuses an existing CLI login. It is sent once, only after the agent answers auth required. agent-bus never runs a login flow.
+* `profiles/cursor/3.33.23.json`: `start-headless`, `prompt-cli-session`, `create-chat`, and `acp-session-new|load|prompt|cancel|list` through `cursor-agent acp` (CLI 2026.08.11).
+* `profiles/agy/1.5.21.json`: the Antigravity CLI. Its ACP server answered `initialize` with loadSession, list, resume, and close.
+* `acp-probe` reports what an agent offers without sending a prompt.
+* `submit --run` runs a `cli` door and captures its output. Without it the door is printed, as before, now with every placeholder filled.
+* `quota-resume list|check|run` re-prompts stalled sessions when their usage window resets. JSON5 registry with a JSON Schema in `schemas/quota-resume/`, state in a JSON file beside it, a run lock, retry and give-up limits. Design: `docs/design/quota-resume.adoc`.
+* Design note for a hierarchical summary-memory trial: `docs/design/hierarchical-summary-memory.adoc`. Not built.
+* `tools/acp-fixture/` holds a stand-in ACP agent for offline checks.
+
 == 2026-12-01
 
 === Harness 0.6.0 session doors

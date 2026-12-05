@@ -1,0 +1,12 @@
+{
+  "app": "fake-acp",
+  "version": "1.0.0",
+  "acp_launch": ["python3", "tools/acp-fixture/fake-acp-agent.py"],
+  "operations": {
+    "acp-session-new": {"mcp": null, "acp": "session/new", "cli": null, "hack": null, "worst_case": null},
+    "acp-session-load": {"mcp": null, "acp": "session/load", "cli": null, "hack": null, "worst_case": null},
+    "acp-session-prompt": {"mcp": null, "acp": "session/prompt", "cli": null, "hack": null, "worst_case": null},
+    "acp-session-cancel": {"mcp": null, "acp": "session/cancel", "cli": null, "hack": null, "worst_case": null},
+    "acp-session-list": {"mcp": null, "acp": "session/list", "cli": null, "hack": null, "worst_case": null}
+  }
+}

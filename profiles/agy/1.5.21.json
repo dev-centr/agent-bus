@@ -1,0 +1,61 @@
+{
+  "app": "agy",
+  "version": "1.5.21",
+  "acp_launch": ["agy", "acp"],
+  "notes": [
+    "agy is the Google Antigravity CLI. Its version is the key here, not the Antigravity IDE build.",
+    "agy acp answered initialize on Windows as 'Antigravity ACP Server' 1.5.21 with loadSession, session list, resume, and close.",
+    "authMethods: oauth-personal, oauth-business, gemini-api-key, agent-platform. No acp_auth_method is recorded; pass --auth-method once the right one is known.",
+    "The cli doors are taken from agy --help and have not been run yet. agy runs in the --cwd folder.",
+    "Print mode does not add --dangerously-skip-permissions."
+  ],
+  "operations": {
+    "start-headless": {
+      "mcp": null,
+      "cli": ["agy", "-p", "--output-format", "stream-json", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "prompt-conversation": {
+      "mcp": null,
+      "cli": ["agy", "-p", "--conversation", "{chatId}", "--output-format", "stream-json", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-new": {
+      "mcp": null,
+      "acp": "session/new",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-load": {
+      "mcp": null,
+      "acp": "session/load",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-prompt": {
+      "mcp": null,
+      "acp": "session/prompt",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-cancel": {
+      "mcp": null,
+      "acp": "session/cancel",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-list": {
+      "mcp": null,
+      "acp": "session/list",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

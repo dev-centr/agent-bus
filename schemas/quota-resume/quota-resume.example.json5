@@ -1,0 +1,46 @@
+// Copy to %LOCALAPPDATA%\AgentWorkspace\coordination\agent-bus\quota-resume.json5
+// (or set AGENT_BUS_QUOTA_RESUME). agent-bus writes quota-resume.state.json beside it.
+{
+  $schema: "https://raw.githubusercontent.com/dev-centr/agent-bus/main/schemas/quota-resume/quota-resume.schema.json",
+  schema: "agent-bus/quota-resume/1",
+  entries: [
+    {
+      // A Cursor CLI session that stopped when the usage window ran out.
+      id: "cursor-example",
+      app: "cursor",
+      version: "3.33.23",
+      operation: "acp-session-prompt",
+      chat_id: "00000000-0000-0000-0000-000000000000",
+      cwd: "Z:\\code\\github.com\\dev-centr\\agent-bus",
+      prompt: "The usage window has reset. Re-read the plan, check git status, and continue where you stopped. Commit locally; do not push.",
+      queued_at: "2026-11-30T01:50:00-06:00",
+      window: { kind: "weekly", weekday: "monday", time: "00:00" },
+      retry: { every_minutes: 60, max_attempts: 3 },
+      permission: "reject",
+      timeout_seconds: 1800,
+    },
+    {
+      // A fresh Antigravity session, five hours after the window closed.
+      id: "agy-example",
+      app: "agy",
+      version: "1.5.21",
+      operation: "acp-session-prompt",
+      cwd: "Z:\\code\\github.com\\dev-centr\\agent-bus",
+      prompt: "Run the agent-bus test suite and report failures.",
+      queued_at: "2026-12-05T01:00:00-06:00",
+      window: { kind: "rolling", hours: 5 },
+      enabled: false,
+    },
+    {
+      // Grok Bot has no external door. This entry is reported, never run.
+      // Resume Grok Bot work with a Grok Bot routine instead.
+      id: "grok-bot-example",
+      app: "grok-bot",
+      version: "0.0.0",
+      operation: "routine",
+      prompt: "Pick up where the quota cut you off.",
+      queued_at: "2026-11-30T01:50:00-06:00",
+      window: { kind: "at", reset_at: "2026-12-05T00:00:00-06:00" },
+    },
+  ],
+}

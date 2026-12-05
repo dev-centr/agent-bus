@@ -27,6 +27,9 @@ struct Profile
     string[][string] cli;
     string[string] hack;
     string[string] worstCase;
+    string[string] acp;
+    string[] acpLaunch;
+    string acpAuthMethod;
     string[] operations;
 }
 

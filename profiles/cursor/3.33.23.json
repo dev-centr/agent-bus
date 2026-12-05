@@ -1,0 +1,114 @@
+{
+  "app": "cursor",
+  "version": "3.33.23",
+  "cli_release": "2026.08.11-e8db854",
+  "acp_launch": [
+    "cursor-agent",
+    "acp"
+  ],
+  "acp_auth_method": "cursor_login",
+  "notes": [
+    "Recorded on Windows with Cursor 3.33.23 and the Cursor Agent CLI 2026.08.11-e8db854 installed beside it.",
+    "cursor-agent acp answers initialize without a login. session/new returns auth required until cursor-agent login (or CURSOR_API_KEY); the error then asks for authenticate with methodId cursor_login, which acp_auth_method supplies.",
+    "The CLI and ACP doors use the CLI chat store. They do not reach desktop composers; prompt-existing-desktop-chat stays the worst case.",
+    "Print mode (-p) asks before shell and write tools unless --force is added. This profile does not add --force."
+  ],
+  "operations": {
+    "prompt-existing-desktop-chat": {
+      "mcp": null,
+      "cli": null,
+      "hack": null,
+      "worst_case": "state-db",
+      "stores": {
+        "desktop": "composerHeaders in the Cursor global state database",
+        "cli": "agent --resume chat id, a different store from desktop composers"
+      }
+    },
+    "resume-cli-session": {
+      "mcp": null,
+      "cli": [
+        "cursor-agent",
+        "--resume",
+        "{chatId}"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "start-headless": {
+      "mcp": null,
+      "cli": [
+        "cursor-agent",
+        "-p",
+        "--trust",
+        "--workspace",
+        "{workspace}",
+        "--output-format",
+        "stream-json",
+        "{text}"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "prompt-cli-session": {
+      "mcp": null,
+      "cli": [
+        "cursor-agent",
+        "-p",
+        "--trust",
+        "--resume",
+        "{chatId}",
+        "--workspace",
+        "{workspace}",
+        "--output-format",
+        "stream-json",
+        "{text}"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "create-chat": {
+      "mcp": null,
+      "cli": [
+        "cursor-agent",
+        "create-chat"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-new": {
+      "mcp": null,
+      "acp": "session/new",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-load": {
+      "mcp": null,
+      "acp": "session/load",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-prompt": {
+      "mcp": null,
+      "acp": "session/prompt",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-cancel": {
+      "mcp": null,
+      "acp": "session/cancel",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-list": {
+      "mcp": null,
+      "acp": "session/list",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

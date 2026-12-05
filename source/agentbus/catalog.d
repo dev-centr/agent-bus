@@ -29,6 +29,11 @@ private Profile readProfile(string path)
     auto json = parseJSON(readText(path));
     Profile profile;
     profile.versionText = json["version"].str;
+    if ("acp_launch" in json && json["acp_launch"].type == JSONType.array)
+        foreach (item; json["acp_launch"].array)
+            profile.acpLaunch ~= item.str;
+    if ("acp_auth_method" in json && json["acp_auth_method"].type == JSONType.string)
+        profile.acpAuthMethod = json["acp_auth_method"].str;
     auto operations = json["operations"].object;
     foreach (name, spec; operations)
     {
@@ -37,6 +42,7 @@ private Profile readProfile(string path)
         storeArray(profile.cli, name, spec, "cli");
         storeOptional(profile.hack, name, spec, "hack");
         storeOptional(profile.worstCase, name, spec, "worst_case");
+        storeOptional(profile.acp, name, spec, "acp");
     }
     return profile;
 }
@@ -87,4 +93,18 @@ unittest
     assert(profiles.length == 1);
     assert(profiles[0].worstCase["prompt-existing-desktop-chat"] == "state-db");
     assert(profiles[0].cli["resume-cli-session"] == ["agent", "--resume", "{chatId}"]);
+    assert(profiles[0].acpLaunch.length == 0);
+
+    write(buildPath(root, "cursor", "3.33.23.json"), `{
+        "app": "cursor",
+        "version": "3.33.23",
+        "acp_launch": ["cursor-agent", "acp"],
+        "operations": {
+            "acp-session-prompt": {"mcp": null, "acp": "session/prompt", "cli": null, "hack": null, "worst_case": null}
+        }
+    }`);
+    auto both = loadApp(root, "cursor");
+    assert(both.length == 2);
+    assert(both[1].acpLaunch == ["cursor-agent", "acp"]);
+    assert(both[1].acp["acp-session-prompt"] == "session/prompt");
 }

@@ -1,19 +1,37 @@
 module agentbus.cli;
 
-enum catalogVersion = "0.2.0";
+enum catalogVersion = "0.3.0";
 
+import std.conv : to;
 import std.stdio : stderr, writeln;
-import std.string : indexOf, replace, startsWith;
+import std.string : indexOf, join, replace, startsWith;
 
 import agentbus.catalog : loadApp;
 import agentbus.doors : Door, DoorError, repairChecklist, selectDoor;
+import agentbus.execute : DoorRequest, DoorResult, Outcome, fillArgv, runAcp, runCli;
 import agentbus.state : ComposerNotFound, LiveDatabaseRefused, writeUserBubble;
-import agentbus.versioning : VersionError, resolveProfile;
+import agentbus.versioning : Profile, VersionError, resolveProfile;
+
+enum usage = "Usage: agent-bus [--profiles DIR] COMMAND [flags]
+
+Commands:
+  version
+  resolve        --app A --version V --operation OP
+  repair-needed  --app A --version V --profile-version P --operation OP
+  submit         --app A --version V --operation OP [--chat-id ID] [--text T]
+                 [--cwd DIR] [--timeout SECONDS] [--permission reject|allow-once|allow-always]
+                 [--auth-method ID] [--run] [--dry-run]
+  acp-probe      --app A --version V [--cwd DIR] [--try-session]
+  quota-resume   list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
+
+An acp door runs the ACP session itself. A cli door prints its command
+unless --run is set. --dry-run prints what would run and sends nothing.";
 
 struct Args
 {
     string profiles;
     string command;
+    string subcommand;
     string app;
     string versionText;
     string operation;
@@ -21,8 +39,19 @@ struct Args
     string text;
     string db;
     string profileVersion;
+    string cwd;
+    string permission = "reject";
+    string authMethod;
+    string registry;
+    string statePath;
+    string entry;
+    string now;
+    long timeoutSeconds = 1800;
     bool worstCase;
     bool iUnderstand;
+    bool runCliDoor;
+    bool dryRun;
+    bool trySession;
 }
 
 int run(string[] argv, string defaultProfiles)
@@ -36,32 +65,29 @@ int run(string[] argv, string defaultProfiles)
     }
     if (args.profiles.length == 0)
         args.profiles = defaultProfiles;
-    if (args.command == "version")
+    switch (args.command)
     {
+    case "version":
         writeln(catalogVersion);
         return 0;
-    }
-    if (args.command == "repair-needed")
-    {
+    case "help":
+        writeln(usage);
+        return 0;
+    case "repair-needed":
         writeln(repairChecklist(args.app, args.versionText, args.profileVersion, args.operation));
         return 0;
+    case "acp-probe":
+        return acpProbe(args);
+    case "quota-resume":
+        import agentbus.quotarun : quotaResume;
+        return quotaResume(args);
+    default:
+        break;
     }
     Door door;
-    try
+    if (!resolveDoor(args.profiles, args.app, args.versionText, args.operation, door, error))
     {
-        bool inherited;
-        auto profiles = loadApp(args.profiles, args.app);
-        auto profile = resolveProfile(profiles, args.versionText, inherited);
-        door = selectDoor(profile, args.operation, inherited);
-    }
-    catch (VersionError exc)
-    {
-        stderr.writeln(exc.msg);
-        return 1;
-    }
-    catch (DoorError exc)
-    {
-        stderr.writeln(exc.msg);
+        stderr.writeln(error);
         return 1;
     }
     if (args.command == "resolve")
@@ -74,6 +100,43 @@ int run(string[] argv, string defaultProfiles)
         stderr.writeln("Unknown command " ~ args.command);
         return 1;
     }
+    return submit(args, door);
+}
+
+/// Resolves the door for one operation. Shared with quota-resume.
+bool resolveDoor(string profilesDir, string app, string versionText, string operation, out Door door,
+    out string error)
+{
+    try
+    {
+        bool inherited;
+        auto profiles = loadApp(profilesDir, app);
+        auto profile = resolveProfile(profiles, versionText, inherited);
+        door = selectDoor(profile, operation, inherited);
+        return true;
+    }
+    catch (VersionError exc)
+        error = exc.msg;
+    catch (DoorError exc)
+        error = exc.msg;
+    return false;
+}
+
+DoorRequest requestFrom(Args args)
+{
+    DoorRequest request;
+    request.chatId = args.chatId;
+    request.text = args.text;
+    request.cwd = args.cwd;
+    request.permission = args.permission;
+    request.timeoutSeconds = args.timeoutSeconds;
+    request.authMethod = args.authMethod;
+    request.clientVersion = catalogVersion;
+    return request;
+}
+
+private int submit(Args args, Door door)
+{
     if (door.inherited)
         writeln(repairChecklist(args.app, args.versionText, door.profileVersion, args.operation));
     if (door.kind == "mcp")
@@ -82,11 +145,38 @@ int run(string[] argv, string defaultProfiles)
         writeln("Call the harness MCP tool: " ~ door.detail);
         return 0;
     }
+    if (door.kind == "acp")
+    {
+        writeln("layer=harness-commander");
+        writeln("door=acp");
+        writeln("acp=" ~ door.launch.join(" ") ~ " " ~ door.detail);
+        if (args.dryRun)
+        {
+            writeln("dry-run=true");
+            return 0;
+        }
+        auto result = runAcp(door, requestFrom(args));
+        printResult(result);
+        return result.exitCode;
+    }
     if (door.kind == "cli")
     {
         writeln("layer=harness-commander");
-        writeln("cli=" ~ door.detail.replace("{chatId}", args.chatId));
-        return 0;
+        auto request = requestFrom(args);
+        string missing;
+        auto argv = fillArgv(door.argv, request, missing);
+        if (!args.runCliDoor || args.dryRun)
+        {
+            // Printed form, as before 0.3.0. Values are filled where given.
+            writeln("cli=" ~ argv.join(" "));
+            if (missing.length)
+                writeln("missing=" ~ missing);
+            return 0;
+        }
+        auto result = runCli(door, request);
+        writeln("cli=" ~ result.commandLine.join(" "));
+        printResult(result);
+        return result.exitCode;
     }
     if (door.kind == "hack")
     {
@@ -101,6 +191,11 @@ int run(string[] argv, string defaultProfiles)
     }
     writeln("layer=harness-commander");
     writeln(door.warning);
+    if (args.chatId.length == 0 || args.text.length == 0)
+    {
+        stderr.writeln("The state-database door needs --chat-id and --text.");
+        return 1;
+    }
     if (args.db.length == 0)
     {
         stderr.writeln("Refusing to write without --db.");
@@ -125,6 +220,104 @@ int run(string[] argv, string defaultProfiles)
     }
 }
 
+void printResult(DoorResult result)
+{
+    writeln("outcome=" ~ cast(string) result.outcome);
+    if (result.sessionId.length)
+        writeln("session=" ~ result.sessionId);
+    if (result.stopReason.length)
+        writeln("stop_reason=" ~ result.stopReason);
+    if (result.message.length)
+        stderr.writeln(result.message);
+    if (result.text.length)
+    {
+        writeln("--- agent ---");
+        writeln(result.text);
+    }
+    if (result.outcome == Outcome.auth)
+        stderr.writeln("The harness needs a login. agent-bus does not log in for you.");
+}
+
+/// Starts the profile's ACP agent, sends initialize, and reports what it
+/// offers. With --try-session it also opens an empty session, which shows
+/// whether the login is good. It never sends a prompt.
+private int acpProbe(Args args)
+{
+    import core.time : seconds;
+    import std.json : JSONType;
+    import std.path : absolutePath, buildNormalizedPath;
+    import agentbus.acp : AcpClient, AcpError, AcpTimeout, ProcessTransport;
+
+    Profile profile;
+    try
+    {
+        bool inherited;
+        profile = resolveProfile(loadApp(args.profiles, args.app), args.versionText, inherited);
+        writeln("profile=" ~ profile.versionText);
+        writeln("inherited=" ~ (inherited ? "true" : "false"));
+    }
+    catch (VersionError exc)
+    {
+        stderr.writeln(exc.msg);
+        return 1;
+    }
+    if (profile.acpLaunch.length == 0)
+    {
+        stderr.writeln("Profile " ~ profile.versionText ~ " has no acp_launch command.");
+        return 1;
+    }
+    writeln("acp=" ~ profile.acpLaunch.join(" "));
+    auto cwd = buildNormalizedPath(absolutePath(args.cwd.length ? args.cwd : "."));
+    ProcessTransport transport;
+    try
+        transport = new ProcessTransport(profile.acpLaunch, cwd);
+    catch (Exception exc)
+    {
+        stderr.writeln("Could not start " ~ profile.acpLaunch.join(" ") ~ ": " ~ exc.msg);
+        return 1;
+    }
+    scope (exit)
+        transport.close();
+    auto client = new AcpClient(transport, "reject", catalogVersion);
+    try
+    {
+        auto init = client.initialize(60.seconds);
+        if ("protocolVersion" in init)
+            writeln("protocol_version=" ~ init["protocolVersion"].toString());
+        if ("agentInfo" in init && init["agentInfo"].type == JSONType.object)
+            writeln("agent=" ~ init["agentInfo"].toString());
+        writeln("load_session=" ~ (client.canLoadSession() ? "true" : "false"));
+        if ("agentCapabilities" in init)
+            writeln("capabilities=" ~ init["agentCapabilities"].toString());
+        writeln("auth_methods=" ~ client.authMethodIds().join(","));
+        if (!args.trySession)
+            return 0;
+        try
+        {
+            auto id = client.newSession(cwd, 60.seconds);
+            writeln("session_new=ok");
+            writeln("session=" ~ id);
+        }
+        catch (AcpError exc)
+        {
+            writeln("session_new=error " ~ to!string(exc.code));
+            stderr.writeln(exc.msg);
+            return 3;
+        }
+        return 0;
+    }
+    catch (AcpError exc)
+    {
+        stderr.writeln(exc.msg);
+        return 1;
+    }
+    catch (AcpTimeout exc)
+    {
+        stderr.writeln(exc.msg ~ " " ~ transport.diagnostics());
+        return 1;
+    }
+}
+
 private void printDoor(Args args, Door door)
 {
     writeln("door=" ~ door.kind);
@@ -132,17 +325,19 @@ private void printDoor(Args args, Door door)
     writeln("profile=" ~ door.profileVersion);
     writeln("inherited=" ~ (door.inherited ? "true" : "false"));
     writeln("detail=" ~ door.detail);
+    if (door.launch.length)
+        writeln("launch=" ~ door.launch.join(" "));
     if (door.warning.length)
         writeln(door.warning);
     if (door.inherited)
         writeln(repairChecklist(args.app, args.versionText, door.profileVersion, args.operation));
 }
 
-private bool parseArgs(string[] argv, ref Args args, out string error)
+bool parseArgs(string[] argv, ref Args args, out string error)
 {
     if (argv.length < 2)
     {
-        error = "Usage: agent-bus [--profiles DIR] version|resolve|repair-needed|submit ...";
+        error = usage;
         return false;
     }
     size_t index = 1;
@@ -158,42 +353,71 @@ private bool parseArgs(string[] argv, ref Args args, out string error)
     }
     args.command = argv[index];
     index++;
+    if (args.command == "quota-resume" && index < argv.length && !argv[index].startsWith("--"))
+    {
+        args.subcommand = argv[index];
+        index++;
+    }
     while (index < argv.length)
     {
         if (!takeFlag(argv, index, args, error))
             return false;
     }
-    if (args.command == "version")
+    switch (args.command)
+    {
+    case "version":
+    case "help":
         return true;
-    if (args.command == "repair-needed")
+    case "repair-needed":
         return require(args.app, "--app", error) && require(args.versionText, "--version", error)
             && require(args.profileVersion, "--profile-version", error)
             && require(args.operation, "--operation", error);
-    if (args.command == "resolve")
+    case "resolve":
+    case "submit":
         return require(args.app, "--app", error) && require(args.versionText, "--version", error)
             && require(args.operation, "--operation", error);
-    if (args.command == "submit")
-        return require(args.app, "--app", error) && require(args.versionText, "--version", error)
-            && require(args.operation, "--operation", error) && require(args.chatId, "--chat-id", error)
-            && require(args.text, "--text", error);
-    error = "Unknown command " ~ args.command;
-    return false;
+    case "acp-probe":
+        return require(args.app, "--app", error) && require(args.versionText, "--version", error);
+    case "quota-resume":
+        if (args.subcommand != "list" && args.subcommand != "check" && args.subcommand != "run")
+        {
+            error = "quota-resume needs list, check, or run.";
+            return false;
+        }
+        return true;
+    default:
+        error = "Unknown command " ~ args.command;
+        return false;
+    }
 }
 
 private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string error)
 {
     auto flag = argv[index];
-    if (flag == "--worst-case")
+    switch (flag)
     {
+    case "--worst-case":
         args.worstCase = true;
         index++;
         return true;
-    }
-    if (flag == "--i-understand")
-    {
+    case "--i-understand":
         args.iUnderstand = true;
         index++;
         return true;
+    case "--run":
+        args.runCliDoor = true;
+        index++;
+        return true;
+    case "--dry-run":
+        args.dryRun = true;
+        index++;
+        return true;
+    case "--try-session":
+        args.trySession = true;
+        index++;
+        return true;
+    default:
+        break;
     }
     if (index + 1 >= argv.length)
     {
@@ -227,6 +451,47 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
     case "--profile-version":
         args.profileVersion = value;
         break;
+    case "--cwd":
+    case "--workspace":
+        args.cwd = value;
+        break;
+    case "--permission":
+        if (value != "reject" && value != "allow-once" && value != "allow-always")
+        {
+            error = "--permission is reject, allow-once, or allow-always.";
+            return false;
+        }
+        args.permission = value;
+        break;
+    case "--auth-method":
+        args.authMethod = value;
+        break;
+    case "--timeout":
+        try
+            args.timeoutSeconds = to!long(value);
+        catch (Exception)
+        {
+            error = "--timeout takes seconds.";
+            return false;
+        }
+        if (args.timeoutSeconds <= 0)
+        {
+            error = "--timeout takes seconds.";
+            return false;
+        }
+        break;
+    case "--registry":
+        args.registry = value;
+        break;
+    case "--state":
+        args.statePath = value;
+        break;
+    case "--entry":
+        args.entry = value;
+        break;
+    case "--now":
+        args.now = value;
+        break;
     default:
         error = "Unknown argument " ~ flag;
         return false;
@@ -247,4 +512,22 @@ unittest
 {
     assert(repairChecklist("cursor", "9.0.0", "3.29.15", "prompt-existing-desktop-chat")
         .indexOf("Fork this catalog") >= 0);
+}
+
+unittest
+{
+    Args args;
+    string error;
+    assert(parseArgs(["agent-bus", "--profiles", "p", "quota-resume", "run", "--dry-run", "--entry", "x"], args, error),
+        error);
+    assert(args.subcommand == "run" && args.dryRun && args.entry == "x" && args.profiles == "p");
+
+    Args submitArgs;
+    assert(parseArgs(["agent-bus", "submit", "--app", "cursor", "--version", "3.33.23", "--operation",
+        "create-chat"], submitArgs, error), error);
+    Args bad;
+    assert(!parseArgs(["agent-bus", "submit", "--app", "cursor", "--version", "1.0.0", "--operation", "x",
+        "--permission", "yes"], bad, error));
+    Args noSub;
+    assert(!parseArgs(["agent-bus", "quota-resume"], noSub, error));
 }

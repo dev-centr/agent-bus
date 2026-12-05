@@ -9,8 +9,9 @@ Other phrases for this same catalog: harness interconnect, agent interconnect, a
 ## Doors, in order
 
 1. Call the harness's own MCP when it already has the operation. This layer is `mcp`. The MCP may route the action inside the harness.
-2. Harness commander. Add a tool on the polyglot MCP only when the native MCP lacks the operation and the harness CLI can do it. The tool is a thin wrapper around that CLI.
-3. Harness commander. Use a hack profile when the CLI cannot do it either. The profile says where chat ids live and which signal, if any, submits a prompt into that id. Cache id, title, store, and source modification time. Do not cache transcript text. A cached id may only be sent through a signal for the same store.
+2. Harness commander, ACP. When the harness serves the Agent Client Protocol (for example `cursor-agent acp` or `agy acp`), agent-bus is the ACP client and runs the session itself. The profile records `acp_launch` and the flow for each operation.
+3. Harness commander. Add a tool on the polyglot MCP only when the native MCP lacks the operation and the harness CLI can do it. The tool is a thin wrapper around that CLI.
+4. Harness commander. Use a hack profile when the CLI cannot do it either. The profile says where chat ids live and which signal, if any, submits a prompt into that id. Cache id, title, store, and source modification time. Do not cache transcript text. A cached id may only be sent through a signal for the same store.
 
 ## Hack profiles follow the release
 
@@ -23,6 +24,9 @@ An agent that tries that inherited profile and finds it needs a fix forks this p
 ## Open gaps
 
 - Cursor desktop chats have no MCP tool and no CLI command that submits into an existing composer. `agent --resume <chatId>` continues a CLI session, which is a different store. The prompt URL always creates a new chat, and overlapping opens do not queue.
+- `cursor-agent acp` (CLI 2026.08.11, beside Cursor 3.33.23) reaches CLI sessions only, the same store as `agent --resume`. It does not reach desktop composers either.
+- ACP `session/cancel` is a notification inside one connection. A cancel sent from a new connection is best effort, and the agent does not confirm it.
+- Grok Bot has no external door. Its chats resume through Grok Bot routines, not through agent-bus.
 
 ## Worst case: write the harness state database
 

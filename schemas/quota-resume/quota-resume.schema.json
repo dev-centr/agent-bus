@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dev-centr/agent-bus/main/schemas/quota-resume/quota-resume.schema.json",
+  "title": "agent-bus quota-resume registry",
+  "description": "Harness sessions that stalled when a usage window ran out, and the prompt that resumes each one after the window resets. Read by `agent-bus quota-resume`. Written as JSON5.",
+  "type": "object",
+  "required": ["schema", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "agent-bus/quota-resume/1" },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["id", "app", "version", "operation", "prompt", "queued_at", "window"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$",
+          "description": "Unique within this registry. The state file is keyed by it."
+        },
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Profile folder under profiles/, such as cursor or agy. grok-bot is accepted and reported, because Grok Bot has no external door."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Harness release used to pick the profile. A newer release inherits the newest older profile."
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Profile operation. quota-resume drives acp and cli doors, for example acp-session-prompt or prompt-cli-session."
+        },
+        "chat_id": {
+          "type": "string",
+          "description": "Session or conversation to resume. Leave it out to open a new session; a retry reuses the session the first try opened."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Folder the harness works in. ACP needs an absolute path."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Text sent when the window has reset."
+        },
+        "queued_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the session stalled, with a zone. Changing it re-queues the entry and starts its state over."
+        },
+        "window": { "$ref": "#/$defs/window" },
+        "retry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "every_minutes": { "type": "integer", "minimum": 1, "default": 60 },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 3,
+              "description": "Failed tries (not quota answers) before the entry gives up."
+            },
+            "max_quota_hits": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 24,
+              "description": "Quota answers before the entry gives up."
+            }
+          }
+        },
+        "permission": {
+          "enum": ["reject", "allow-once", "allow-always"],
+          "default": "reject",
+          "description": "Answer to an ACP session/request_permission while nobody is watching."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800,
+          "description": "Longest a resumed turn may run before session/cancel."
+        },
+        "enabled": { "type": "boolean", "default": true },
+        "note": { "type": "string" }
+      }
+    },
+    "window": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "reset_at"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "at" },
+            "reset_at": { "type": "string", "format": "date-time" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "hours"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "rolling" },
+            "hours": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The window resets this many hours after queued_at."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "weekday", "time"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "weekly" },
+            "weekday": {
+              "enum": ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+            },
+            "time": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+            "utc_offset": {
+              "type": "string",
+              "pattern": "^(Z|[+-][0-9]{2}:[0-9]{2})$",
+              "description": "Fixed offset. Leave it out to use the machine's local zone, daylight saving included."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

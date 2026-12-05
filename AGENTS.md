@@ -9,3 +9,9 @@ The package name stays `agent-bus`. Harness interconnect, agent interconnect, ag
 Hack profiles live in `profiles/<app>/<version>.json`. An unlisted release uses the newest older profile. If that inherited profile fails, fork this repo, patch the profile for the version that failed, and open a pull request. Do not fork the harness to record a catalog fix.
 
 The state-database writer is the last door. Do not run it on a live Cursor database unless the person has accepted the warning in `removed-features.md` for that run.
+
+ACP doors (`acp_launch` plus an `acp` flow per operation) sit after the harness MCP and before the CLI wrapper. `acp-probe` checks an agent without sending a prompt. Never pass `--auth-method` or run a harness login on the person's behalf.
+
+`quota-resume` re-prompts stalled sessions after a usage window resets. Its registry is JSON5 checked against `schemas/quota-resume/quota-resume.schema.json`. Do not register a scheduled task for it without the person's yes; `docs/design/quota-resume.adoc` lists the command to schedule.
+
+Offline checks: `dub test --compiler=ldc2`, then `agent-bus --profiles tools/acp-fixture/profiles acp-probe --app fake-acp --version 1.0.0`.

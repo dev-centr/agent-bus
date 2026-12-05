@@ -18,5 +18,9 @@
 !/tools/
 !/tools/**
 !/dub.sdl
+!/docs/
+!/docs/**
+!/schemas/
+!/schemas/**
 **/__pycache__/
 *.pyc

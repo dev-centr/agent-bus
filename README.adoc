@@ -66,9 +66,41 @@ dub run --compiler=ldc2 -- resolve --app cursor --version 3.29.15 --operation re
 
 The state-database writer is the last door. It refuses a live Cursor database unless you pass both `--worst-case` and `--i-understand`. It inserts a user bubble and leaves the conversation blob unchanged, so it does not start a generation.
 
+== ACP door
+
+An `acp` door speaks the https://agentclientprotocol.com/[Agent Client Protocol] to any agent that serves it on stdio. The profile names the launch command in `acp_launch`. agent-bus is the client: it sends `initialize`, opens or loads a session, sends the prompt, answers permission requests (`--permission`, default `reject`), and cancels a turn that runs past `--timeout`.
+
+Profiles with ACP doors today: `cursor` 3.33.23 (`cursor-agent acp`) and `agy` 1.5.21 (`agy acp`, the Antigravity CLI).
+
+[source,shell]
+----
+agent-bus --profiles profiles acp-probe --app cursor --version 3.33.23 --try-session
+agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation acp-session-prompt --chat-id <session> --cwd <folder> --text "Continue."
+agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation acp-session-list
+agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation create-chat --run
+----
+
+`acp-probe` sends only `initialize` (and an empty `session/new` with `--try-session`). It never sends a prompt. A `cli` door prints its command unless `--run` is set. `--dry-run` sends nothing.
+
+== Quota resume
+
+`agent-bus quota-resume` re-prompts sessions that stalled when a usage window ran out. The queue is a JSON5 registry checked against `schemas/quota-resume/quota-resume.schema.json`. Start from `schemas/quota-resume/quota-resume.example.json5`.
+
+[source,shell]
+----
+agent-bus --profiles profiles quota-resume list
+agent-bus --profiles profiles quota-resume check
+agent-bus --profiles profiles quota-resume run --dry-run
+agent-bus --profiles profiles quota-resume run
+----
+
+Schedule `run` every 15 minutes. Grok Bot has no external door, so its entries are reported and resumed by a Grok Bot routine instead. See link:docs/design/quota-resume.adoc[docs/design/quota-resume.adoc].
+
 == Profiles
 
-Add `profiles/<app>/<version>.json` with `mcp`, `cli`, `hack`, and `worst_case` for each operation. Read `removed-features.md` before adding a door.
+Add `profiles/<app>/<version>.json` with `mcp`, `acp`, `cli`, `hack`, and `worst_case` for each operation. A profile with `acp` doors also sets `acp_launch`, and may set `acp_auth_method` when the agent asks for `authenticate` after its own CLI login. Read `removed-features.md` before adding a door.
+
+`tools/acp-fixture/` holds a stand-in ACP agent and its profile for offline checks: `agent-bus --profiles tools/acp-fixture/profiles acp-probe --app fake-acp --version 1.0.0` (it runs `python3`).
 
 == Built with
 

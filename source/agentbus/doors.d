@@ -25,6 +25,12 @@ struct Door
     bool inherited;
     string profileVersion;
     string warning;
+    /// The command line for a `cli` door, one argument per item, before placeholders are filled.
+    string[] argv;
+    /// The command that starts the ACP agent for an `acp` door.
+    string[] launch;
+    /// The ACP auth method that reuses an existing harness login, if the profile names one.
+    string authMethod;
 }
 
 Door selectDoor(Profile profile, string operation, bool inherited)
@@ -47,11 +53,23 @@ Door selectDoor(Profile profile, string operation, bool inherited)
         return door;
     }
     door.layer = "harness-commander";
+    if (auto acp = operation in profile.acp)
+    {
+        if (profile.acpLaunch.length == 0)
+            throw new DoorError("Profile " ~ profile.versionText ~ " names an ACP door for '"
+                ~ operation ~ "' but has no acp_launch command.");
+        door.kind = "acp";
+        door.detail = *acp;
+        door.launch = profile.acpLaunch.dup;
+        door.authMethod = profile.acpAuthMethod;
+        return door;
+    }
     if (auto cli = operation in profile.cli)
     {
         import std.string : join;
         door.kind = "cli";
         door.detail = (*cli).join(" ");
+        door.argv = (*cli).dup;
         return door;
     }
     if (auto hack = operation in profile.hack)
@@ -99,4 +117,22 @@ unittest
     auto cli = selectDoor(profile, "resume-cli-session", false);
     assert(cli.kind == "cli");
     assert(cli.detail == "agent --resume {chatId}");
+    assert(cli.argv == ["agent", "--resume", "{chatId}"]);
+
+    // An ACP door sits after the harness MCP and before the CLI wrapper.
+    profile.operations ~= "acp-session-prompt";
+    profile.acp["acp-session-prompt"] = "session/prompt";
+    profile.cli["acp-session-prompt"] = ["agent", "-p", "{text}"];
+    bool threw;
+    try
+        selectDoor(profile, "acp-session-prompt", false);
+    catch (DoorError)
+        threw = true;
+    assert(threw, "an ACP door without acp_launch is a broken profile");
+    profile.acpLaunch = ["cursor-agent", "acp"];
+    auto acp = selectDoor(profile, "acp-session-prompt", true);
+    assert(acp.kind == "acp" && acp.layer == "harness-commander");
+    assert(acp.detail == "session/prompt");
+    assert(acp.launch == ["cursor-agent", "acp"]);
+    assert(acp.inherited);
 }
