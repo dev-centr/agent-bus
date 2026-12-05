@@ -1,0 +1,69 @@
+= Hierarchical summary memory (trial design)
+:toc: macro
+:toclevels: 2
+
+Status: design only. Nothing here is built. Recorded 2026-12-05 from Ryan's Notepad ideas of 2026-12-03 (idea 3).
+
+toc::[]
+
+== Why this sits beside quota-resume
+
+When `agent-bus quota-resume` re-prompts a session days later, the agent needs its context back. Today that is the harness's own transcript, plus whatever the resume prompt says. A layered summary store would let any harness, or a fresh session opened with `acp-session-new`, rebuild context cheaply instead of replaying a whole transcript.
+
+== The idea, in Ryan's words
+
+Keep a top-level summary that can help an agent navigate into deeper layers of summaries to find very exact memories that would not fit in the top-level summary. A weak match at the top level is followed down to the next level, where the match is stronger, and so on down the chain.
+
+We do not know how Grok Bot's memory works inside. This trial tests the layered idea on its own terms and keeps the results for comparison with whatever the harnesses do.
+
+== Shape
+
+[cols="1,3"]
+|===
+| Level | Content
+
+| L0
+| Raw source: transcripts, commit messages, tool output, notes. Never rewritten. Each item has a stable id.
+
+| L1
+| One summary per bounded chunk (a session turn range, a day of a repo, one thread). About 200 words. Links to its L0 ids.
+
+| L2
+| One summary per topic or workstream, written from L1 children. Links to them.
+
+| L3
+| One summary per owner. Short enough to load at the start of every session. Links to L2.
+|===
+
+Each node stores: `id`, `level`, `text`, `children[]`, `embedding`, `source_span` (first and last L0 time), and `stale` (set when a child changes).
+
+== Retrieval
+
+. Embed the query. Score every L3 and L2 node. They are few, so score all of them.
+. Take the top *k* (start with 3) at the highest level that clears a weak threshold.
+. Descend into each chosen node's children. Re-score with the query. Keep the top *k*.
+. Stop at a level where a match clears a strong threshold, or at L0. Return the path, not only the leaf, so the agent sees why it got there.
+. Beam width and thresholds are the knobs the trial measures.
+
+Flat top-*k* over all L1 nodes is the baseline. Flat top-*k* over L0 is the expensive ceiling.
+
+== Writing and refresh
+
+* New L0 items attach to the open L1 chunk. When a chunk closes (by size or time), summarize it.
+* A changed child marks its parent `stale`. A background pass rewrites stale parents bottom-up.
+* Summaries keep exact identifiers (paths, SHAs, ids, dates) verbatim. Paraphrase loses the very details the deep search is for.
+* Contradictions are kept, with dates. The newer fact wins at the parent level, and the older one stays reachable below.
+
+== Trial plan
+
+. Corpus: two weeks of one owner's agent sessions plus the git logs of the repos they touched.
+. Question set: 50 questions with known answers at mixed depths. Examples: "which SHA renamed view-check", "what did we decide about worktree placement", "when did the quota run out".
+. Compare layered descent against flat L1 and flat L0 on answer accuracy, tokens read per answer, and latency.
+. Keep the store as plain files (JSON5 nodes plus an embeddings sidecar) so a later engine can replace it without migration pain.
+
+== Open questions
+
+* Where the store lives: the DevCentr agent API (the same place create-chat lands), or a per-machine folder under the agent workspace.
+* Which embedding model runs locally on Ryan's desktop, and whether the trial should also try a hosted one.
+* Whether L2 topics are fixed (workstreams in memory) or clustered automatically.
+* Privacy: which L0 sources are allowed in a store other agents can read.
