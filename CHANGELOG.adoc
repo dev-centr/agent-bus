@@ -3,6 +3,10 @@
 
 == 2026-12-05
 
+=== Cursor read-only headless run (draft)
+
+* `profiles/cursor/3.33.23.json`: new `start-headless-readonly` (`cursor-agent -p --trust --mode ask`) for review, diagnosis, and evaluation runs. The profile notes now say that whether `-p` may write or run shell commands is set by the CLI's `cli-config.json`, not by the desktop app.
+
 === ACP door and quota resume (0.3.0)
 
 * New door kind `acp`, after the harness MCP and before the CLI wrapper. The profile sets `acp_launch`; each operation names a flow: `session/new`, `session/load`, `session/prompt`, `session/cancel`, or `session/list`.
