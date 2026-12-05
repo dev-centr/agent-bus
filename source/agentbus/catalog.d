@@ -34,6 +34,9 @@ private Profile readProfile(string path)
             profile.acpLaunch ~= item.str;
     if ("acp_auth_method" in json && json["acp_auth_method"].type == JSONType.string)
         profile.acpAuthMethod = json["acp_auth_method"].str;
+    if ("model_args" in json && json["model_args"].type == JSONType.array)
+        foreach (item; json["model_args"].array)
+            profile.modelArgs ~= item.str;
     auto operations = json["operations"].object;
     foreach (name, spec; operations)
     {

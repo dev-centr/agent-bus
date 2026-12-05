@@ -284,6 +284,8 @@ final class AcpClient
     string permission;
     string clientVersion;
     JSONValue initResult;
+    /// The result of the last session/new or session/load (modes, models).
+    JSONValue lastSession;
     /// Agent text from the current prompt turn.
     string agentText;
     string[] toolTitles;
@@ -426,7 +428,18 @@ final class AcpClient
         auto result = request("session/new", sessionParams("", cwd), timeout);
         if (result.type != JSONType.object || "sessionId" !in result)
             throw new AcpError(-32_603, "session/new returned no sessionId.");
+        lastSession = result;
         return result["sessionId"].str;
+    }
+
+    /// ACP `session/set_model`. `modelId` must be one of the ids the agent
+    /// listed in the session's `models.availableModels`.
+    void setModel(string sessionId, string modelId, Duration timeout)
+    {
+        JSONValue params;
+        params["sessionId"] = sessionId;
+        params["modelId"] = modelId;
+        request("session/set_model", params, timeout);
     }
 
     /// session/load replays the history as session/update notifications.
@@ -436,7 +449,7 @@ final class AcpClient
         collectText = false;
         scope (exit)
             collectText = true;
-        request("session/load", sessionParams(sessionId, cwd), timeout);
+        lastSession = request("session/load", sessionParams(sessionId, cwd), timeout);
     }
 
     void cancel(string sessionId)

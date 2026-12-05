@@ -20,12 +20,17 @@ Commands:
   repair-needed  --app A --version V --profile-version P --operation OP
   submit         --app A --version V --operation OP [--chat-id ID] [--text T]
                  [--cwd DIR] [--timeout SECONDS] [--permission reject|allow-once|allow-always]
-                 [--auth-method ID] [--run] [--dry-run]
+                 [--auth-method ID] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
+  style-brief    --model SLUG [--style MODE]
   acp-probe      --app A --version V [--cwd DIR] [--try-session]
   quota-resume   list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
 
 An acp door runs the ACP session itself. A cli door prints its command
-unless --run is set. --dry-run prints what would run and sends nothing.";
+unless --run is set. --dry-run prints what would run and sends nothing.
+--model sets the harness model (ACP session/set_model, or the profile's
+model_args on a cli door) and puts the per-model prose brief from the
+agent-rules catalog ahead of --text. --style picks another prose mode;
+--style none sends the text as given.";
 
 struct Args
 {
@@ -46,6 +51,8 @@ struct Args
     string statePath;
     string entry;
     string now;
+    string model;
+    string style;
     long timeoutSeconds = 1800;
     bool worstCase;
     bool iUnderstand;
@@ -73,6 +80,8 @@ int run(string[] argv, string defaultProfiles)
     case "help":
         writeln(usage);
         return 0;
+    case "style-brief":
+        return styleBrief(args);
     case "repair-needed":
         writeln(repairChecklist(args.app, args.versionText, args.profileVersion, args.operation));
         return 0;
@@ -132,11 +141,48 @@ DoorRequest requestFrom(Args args)
     request.timeoutSeconds = args.timeoutSeconds;
     request.authMethod = args.authMethod;
     request.clientVersion = catalogVersion;
+    request.model = args.model;
+    if (args.text.length && args.style != "none" && (args.model.length || args.style.length))
+    {
+        import agentbus.style : composePrompt, loadCatalog, resolveStyle;
+
+        auto choice = resolveStyle(loadCatalog(), args.model, args.style);
+        request.text = composePrompt(choice.brief, args.text);
+    }
     return request;
+}
+
+/// Prints the style lines for a submit, so a dry run shows which prose is sent.
+private void printStyle(Args args)
+{
+    if (args.style == "none" || (!args.model.length && !args.style.length))
+        return;
+    import agentbus.style : loadCatalog, resolveStyle;
+
+    auto cat = loadCatalog();
+    auto choice = resolveStyle(cat, args.model, args.style);
+    writeln("style_profile=" ~ choice.profileId);
+    writeln("style_mode=" ~ choice.mode);
+    writeln("style_polarity=" ~ choice.polarity);
+    writeln("style_catalog=" ~ cat.source);
+    if (args.style.length && args.style != choice.mode)
+        stderr.writeln("No style mode named " ~ args.style ~ "; the profile's mode was used.");
+}
+
+private int styleBrief(Args args)
+{
+    import agentbus.style : loadCatalog, resolveStyle;
+
+    auto cat = loadCatalog();
+    auto choice = resolveStyle(cat, args.model, args.style == "none" ? "" : args.style);
+    writeln("style_catalog=" ~ cat.source);
+    writeln(choice.brief);
+    return 0;
 }
 
 private int submit(Args args, Door door)
 {
+    printStyle(args);
     if (door.inherited)
         writeln(repairChecklist(args.app, args.versionText, door.profileVersion, args.operation));
     if (door.kind == "mcp")
@@ -163,8 +209,16 @@ private int submit(Args args, Door door)
     {
         writeln("layer=harness-commander");
         auto request = requestFrom(args);
+        version (Windows)
+        {
+            // A cli door usually reaches the harness through a .cmd shim, and
+            // cmd.exe ends an argument at a line break. Send the composed
+            // brief as one line there. The ACP door keeps the line breaks.
+            if (request.text != args.text)
+                request.text = request.text.replace("\r\n", "\n").replace("\n\n", " ").replace("\n", " ");
+        }
         string missing;
-        auto argv = fillArgv(door.argv, request, missing);
+        auto argv = fillArgv(door.argv, request, missing, door.modelArgs);
         if (!args.runCliDoor || args.dryRun)
         {
             // Printed form, as before 0.3.0. Values are filled where given.
@@ -225,6 +279,8 @@ void printResult(DoorResult result)
     writeln("outcome=" ~ cast(string) result.outcome);
     if (result.sessionId.length)
         writeln("session=" ~ result.sessionId);
+    if (result.model.length)
+        writeln("model=" ~ result.model);
     if (result.stopReason.length)
         writeln("stop_reason=" ~ result.stopReason);
     if (result.message.length)
@@ -378,6 +434,8 @@ bool parseArgs(string[] argv, ref Args args, out string error)
             && require(args.operation, "--operation", error);
     case "acp-probe":
         return require(args.app, "--app", error) && require(args.versionText, "--version", error);
+    case "style-brief":
+        return require(args.model, "--model", error);
     case "quota-resume":
         if (args.subcommand != "list" && args.subcommand != "check" && args.subcommand != "run")
         {
@@ -466,6 +524,12 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
     case "--auth-method":
         args.authMethod = value;
         break;
+    case "--model":
+        args.model = value;
+        break;
+    case "--style":
+        args.style = value;
+        break;
     case "--timeout":
         try
             args.timeoutSeconds = to!long(value);
@@ -530,4 +594,31 @@ unittest
         "--permission", "yes"], bad, error));
     Args noSub;
     assert(!parseArgs(["agent-bus", "quota-resume"], noSub, error));
+}
+
+unittest
+{
+    import std.algorithm : canFind;
+
+    Args args;
+    string error;
+    assert(parseArgs(["agent-bus", "submit", "--app", "cursor", "--version", "3.33.23", "--operation",
+        "acp-session-new", "--model", "gemini-4-neon-high", "--text", "write it"], args, error), error);
+    auto request = requestFrom(args);
+    assert(request.model == "gemini-4-neon-high");
+    assert(request.text.canFind("Profile: gemini-4-neon"));
+    assert(request.text.canFind("Task:\nwrite it"));
+
+    args.style = "none";
+    assert(requestFrom(args).text == "write it");
+
+    Args plain;
+    assert(parseArgs(["agent-bus", "submit", "--app", "cursor", "--version", "3.33.23", "--operation",
+        "acp-session-new", "--text", "as is"], plain, error), error);
+    assert(requestFrom(plain).text == "as is");
+
+    Args brief;
+    assert(parseArgs(["agent-bus", "style-brief", "--model", "grok-4.7-high"], brief, error), error);
+    Args noModel;
+    assert(!parseArgs(["agent-bus", "style-brief"], noModel, error));
 }

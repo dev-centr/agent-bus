@@ -14,4 +14,6 @@ ACP doors (`acp_launch` plus an `acp` flow per operation) sit after the harness 
 
 `quota-resume` re-prompts stalled sessions after a usage window resets. Its registry is JSON5 checked against `schemas/quota-resume/quota-resume.schema.json`. Do not register a scheduled task for it without the person's yes; `docs/design/quota-resume.adoc` lists the command to schedule.
 
+`--model` and `--style` read the prose catalog in `dev-centr/agent-rules`. Keep `embeddedCatalog` in `source/agentbus/style.d` equal to `catalogs/model-style-profiles.sdl`; the unit test compares them when the agent-rules checkout is present.
+
 Offline checks: `dub test --compiler=ldc2`, then `agent-bus --profiles tools/acp-fixture/profiles acp-probe --app fake-acp --version 1.0.0`.

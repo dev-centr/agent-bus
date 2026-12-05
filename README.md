@@ -64,6 +64,17 @@ agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation 
 
 `acp-probe` sends only `initialize` (and an empty `session/new` with `--try-session`). It never sends a prompt. A `cli` door prints its command unless `--run` is set. `--dry-run` sends nothing.
 
+## Model and prose style
+
+`--model SLUG` picks the model on the harness that agent-bus drives. On an ACP door it calls `session/set_model` with the id the agent listed for that family (Cursor lists exact ids such as `gemini-4-neon[context=300k,reasoning_effort=high]`, so `gemini-4-neon-high` maps to that entry). On a CLI door it adds the profile's `model_args`.
+
+`--model` also puts the per-model prose brief ahead of `--text`. The brief comes from `catalogs/model-style-profiles.sdl` in [dev-centr/agent-rules](https://github.com/dev-centr/agent-rules) (found through `AGENT_RULES_PATH`, `CODE_ROOT`, or `code`), with an embedded copy as the fallback. It is the same brief [dev-centr/harness](https://github.com/dev-centr/harness) writes when it spawns a node. `--style MODE` picks another prose mode and `--style none` sends the text as given.
+
+```shell
+agent-bus --profiles profiles style-brief --model grok-4.7-high
+agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation acp-session-new --model gemini-4-neon-high --cwd <folder> --text "Write the launch post."
+```
+
 ## Quota resume
 
 `agent-bus quota-resume` re-prompts sessions that stalled when a usage window ran out. The queue is a JSON5 registry checked against `schemas/quota-resume/quota-resume.schema.json`. Start from `schemas/quota-resume/quota-resume.example.json5`.

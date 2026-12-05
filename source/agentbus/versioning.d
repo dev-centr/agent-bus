@@ -30,6 +30,8 @@ struct Profile
     string[string] acp;
     string[] acpLaunch;
     string acpAuthMethod;
+    /// `model_args`: inserted after the command on a cli door when --model is set.
+    string[] modelArgs;
     string[] operations;
 }
 

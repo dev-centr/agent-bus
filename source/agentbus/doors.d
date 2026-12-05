@@ -31,6 +31,8 @@ struct Door
     string[] launch;
     /// The ACP auth method that reuses an existing harness login, if the profile names one.
     string authMethod;
+    /// Arguments that set the model on a `cli` door, with `{model}`. From the profile's `model_args`.
+    string[] modelArgs;
 }
 
 Door selectDoor(Profile profile, string operation, bool inherited)
@@ -70,6 +72,7 @@ Door selectDoor(Profile profile, string operation, bool inherited)
         door.kind = "cli";
         door.detail = (*cli).join(" ");
         door.argv = (*cli).dup;
+        door.modelArgs = profile.modelArgs.dup;
         return door;
     }
     if (auto hack = operation in profile.hack)

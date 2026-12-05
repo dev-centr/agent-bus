@@ -15,6 +15,8 @@
 * `quota-resume list|check|run` re-prompts stalled sessions when their usage window resets. JSON5 registry with a JSON Schema in `schemas/quota-resume/`, state in a JSON file beside it, a run lock, retry and give-up limits. Design: `docs/design/quota-resume.adoc`.
 * Design note for a hierarchical summary-memory trial: `docs/design/hierarchical-summary-memory.adoc`. Not built.
 * `tools/acp-fixture/` holds a stand-in ACP agent for offline checks.
+* `submit --model SLUG` sets the harness model. An ACP door picks the matching id from the session's `models.availableModels` and calls `session/set_model`; a CLI door adds the profile's `model_args` (Cursor: `--model {model}`).
+* `--model` and `--style` put the per-model prose brief from `dev-centr/agent-rules` `catalogs/model-style-profiles.sdl` ahead of `--text`, the same brief `dev-centr/harness` writes on spawn. `--style none` sends the text as given. `style-brief --model SLUG` prints the brief. On Windows a cli door gets the brief on one line, because `cmd.exe` shims end an argument at a line break.
 
 == 2026-12-01
 

@@ -27,6 +27,8 @@ struct DoorRequest
     /// Only set when the person chose a login method. Never guessed.
     string authMethod;
     string clientVersion;
+    /// Model slug for the harness. ACP doors call session/set_model; CLI doors add the profile's model_args.
+    string model;
 }
 
 /// The outcome classes the quota-resume queue acts on.
@@ -47,6 +49,8 @@ struct DoorResult
     string text;
     string message;
     string[] commandLine;
+    /// The model id the harness accepted, when --model was set.
+    string model;
 }
 
 /// Phrases harnesses use when a usage window is spent. Lowercase.
@@ -67,11 +71,16 @@ bool looksLikeQuota(string text)
 
 /// Fills `{chatId}`, `{text}`, `{workspace}`, and `{cwd}` one argument at a
 /// time. A placeholder with no value is reported in `missing`.
-string[] fillArgv(string[] argv, DoorRequest request, out string missing)
+string[] fillArgv(string[] argv, DoorRequest request, out string missing, string[] modelArgs = null)
 {
     string[] filled;
-    foreach (arg; argv)
+    if (request.model.length && modelArgs.length == 0)
+        missing = "model_args in the profile for --model";
+    foreach (index, arg; argv)
     {
+        if (index == 1 && request.model.length)
+            foreach (extra; modelArgs)
+                filled ~= extra.replace("{model}", request.model);
         auto value = arg;
         foreach (pair; [
             ["{chatId}", request.chatId, "--chat-id"],
@@ -88,6 +97,9 @@ string[] fillArgv(string[] argv, DoorRequest request, out string missing)
         }
         filled ~= value;
     }
+    if (argv.length == 1 && request.model.length)
+        foreach (extra; modelArgs)
+            filled ~= extra.replace("{model}", request.model);
     return filled;
 }
 
@@ -98,7 +110,7 @@ DoorResult runCli(Door door, DoorRequest request)
 
     DoorResult result;
     string missing;
-    auto argv = fillArgv(door.argv, request, missing);
+    auto argv = fillArgv(door.argv, request, missing, door.modelArgs);
     result.commandLine = argv;
     if (missing.length)
     {
@@ -221,6 +233,20 @@ DoorResult runAcp(Door door, DoorRequest request, TransportFactory factory = nul
             }
         }
 
+        if (request.model.length && flow != "session/cancel")
+        {
+            import agentbus.style : pickAcpModel;
+
+            string modelId, modelError;
+            if (!pickAcpModel(client.lastSession, request.model, modelId, modelError))
+            {
+                result.message = modelError;
+                return result;
+            }
+            client.setModel(result.sessionId, modelId, setup);
+            result.model = modelId;
+        }
+
         if (flow == "session/cancel")
         {
             client.cancel(result.sessionId);
@@ -298,6 +324,14 @@ unittest
     request.chatId = "";
     fillArgv(["agent", "--resume", "{chatId}"], request, missing);
     assert(missing == "--chat-id");
+
+    request.chatId = "abc";
+    request.model = "gemini-4-neon-high";
+    auto withModel = fillArgv(["agent", "-p", "{text}"], request, missing, ["--model", "{model}"]);
+    assert(missing.length == 0);
+    assert(withModel == ["agent", "--model", "gemini-4-neon-high", "-p", "say \"hi\" & exit"]);
+    fillArgv(["agent", "-p"], request, missing);
+    assert(missing == "model_args in the profile for --model");
 }
 
 unittest
