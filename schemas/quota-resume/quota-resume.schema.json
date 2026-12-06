@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/dev-centr/agent-bus/main/schemas/quota-resume/quota-resume.schema.json",
   "title": "agent-bus quota-resume registry",
-  "description": "Harness sessions that stalled when a usage window ran out, and the prompt that resumes each one after the window resets. Read by `agent-bus quota-resume`. Written as JSON5.",
+  "description": "Harness sessions that stalled when a usage window ran out, and the prompt that resumes each one after the window resets. Read by `agent-bus quota-resume`. Written as JSON5. Reset windows per harness live in quota-providers.json5.",
   "type": "object",
   "required": ["schema", "entries"],
   "additionalProperties": false,
@@ -17,7 +17,7 @@
   "$defs": {
     "entry": {
       "type": "object",
-      "required": ["id", "app", "version", "operation", "prompt", "queued_at", "window"],
+      "required": ["id", "app", "version", "operation", "prompt", "queued_at"],
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -58,7 +58,23 @@
           "format": "date-time",
           "description": "When the session stalled, with a zone. Changing it re-queues the entry and starts its state over."
         },
-        "window": { "$ref": "#/$defs/window" },
+        "window": {
+          "$ref": "#/$defs/window",
+          "description": "Leave it out to let agent-bus find the reset: a time the harness reports (usage probe or quota answer), else the smallest published window in quota-providers.json5, else 24 hours."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model slug to resume with (ACP session/set_model, or the profile's model_args). Its per-model prose brief goes ahead of the prompt."
+        },
+        "route_groups": {
+          "type": "boolean",
+          "default": true,
+          "description": "When the harness meters quota per model group (Antigravity), resume in another group that has headroom instead of waiting for this model's group."
+        },
+        "style": {
+          "type": "string",
+          "description": "Prose mode for the per-model brief. none sends the prompt as given."
+        },
         "retry": {
           "type": "object",
           "additionalProperties": false,

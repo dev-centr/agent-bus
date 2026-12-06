@@ -1,6 +1,19 @@
 = Changelog
 :toclevels: 3
 
+== 2026-12-06
+
+=== Reset-aware quota resume (0.4.0)
+
+* Each queued entry now gets its own next check instead of a fixed poll. agent-bus reads a reset time when the harness reports one, falls back to the smallest published window for that harness, and uses 24 hours for a harness it does not know.
+* Antigravity: before trusting the table, `run` and `check` call `agy -p /usage --output-format json` (read-only, no tokens) and store each model group's five-hour and weekly reset times. When the Gemini group is spent and Claude and GPT models have room, the resume goes to that group's first model through `session/set_model`, with that model's prose brief. `route_groups: false` keeps an entry in its own group.
+* Quota answers are read for "resets at <ISO time>", "try again in 2h 5m", "resets 3pm", "try again at 4:12 PM", `Retry-After`, and Claude Code's `limit reached|<unix time>`.
+* New data file `schemas/quota-resume/quota-providers.json5` with `quota-providers.schema.json`: Antigravity, Claude Code, Codex, Cursor, and Grok Bot windows with their sources. It is built into the binary; a copy beside the registry overrides it without a rebuild.
+* Registry entries may leave out `window`, and may set `model`, `route_groups`, and `style`. State records `next_check_at`, its source, `probed_at`, and `routed_model` (state schema 2).
+* `--no-probe`, and `--log FILE` to append a scheduled run's output. A run with no registry yet exits 0 with "nothing queued". `run` and `check` end with `next_due=`.
+* Scheduling is one hourly per-user task; see `docs/design/quota-resume.adoc`. The 15-minute advice is gone.
+* The "No profiles directory" warning no longer prints when `--profiles` is given.
+
 == 2026-12-05
 
 === ACP door and quota resume (0.3.0)

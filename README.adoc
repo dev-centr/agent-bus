@@ -106,7 +106,7 @@ agent-bus --profiles profiles quota-resume run --dry-run
 agent-bus --profiles profiles quota-resume run
 ----
 
-Schedule `run` every 15 minutes. Grok Bot has no external door, so its entries are reported and resumed by a Grok Bot routine instead. See link:docs/design/quota-resume.adoc[docs/design/quota-resume.adoc].
+Each entry gets its own next check, in this order: a reset time the harness reports (Antigravity's `agy -p /usage`, or a quota answer such as "try again in 2 hours" or "resets 3pm"), else the smallest published window for that harness in `schemas/quota-resume/quota-providers.json5`, else 24 hours. Antigravity meters quota per model group, so a spent Gemini group sends the resume to Claude and GPT models when they have room. Schedule `run` hourly; it only acts on entries that are due. Grok Bot has no external door, so its entries are reported and resumed by a Grok Bot routine instead. See link:docs/design/quota-resume.adoc[docs/design/quota-resume.adoc].
 
 == Profiles
 

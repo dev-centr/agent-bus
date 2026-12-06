@@ -1,0 +1,116 @@
+// Published usage windows per harness, for `agent-bus quota-resume`.
+// Checked against schemas/quota-resume/quota-providers.schema.json.
+//
+// agent-bus embeds this file at build time. To change it on one machine
+// without a rebuild, copy it beside the registry as quota-providers.json5
+// (%LOCALAPPDATA%\AgentWorkspace\coordination\agent-bus\quota-providers.json5).
+//
+// Order of use for a stalled entry's next check:
+//   1. A reset time the harness reports: the probe below, or the text of the
+//      quota answer ("resets at ...", "try again in ...", Retry-After).
+//   2. check_hours from this table: the smallest published window, so a
+//      check never lands before the earliest possible reset.
+//   3. fallback_hours (24) for a harness this table does not know.
+{
+  $schema: "https://raw.githubusercontent.com/dev-centr/agent-bus/main/schemas/quota-resume/quota-providers.schema.json",
+  schema: "agent-bus/quota-providers/1",
+  checked: "2026-12-06",
+  fallback_hours: 24,
+  providers: {
+    agy: {
+      label: "Google Antigravity CLI (Google AI Pro / Ultra)",
+      windows: [
+        { id: "5h", hours: 5, anchor: "rolling", note: "Paid Pro and Ultra refresh every five hours until the weekly limit is reached." },
+        { id: "weekly", hours: 168, anchor: "account", note: "Free and Google AI Plus refresh weekly only." },
+      ],
+      check_hours: 5,
+      probe: {
+        kind: "agy-usage-json",
+        // Read-only. Prints each model group's remaining fraction and reset time
+        // (UTC). Checked with agy 1.5.21 on 2026-12-06; it uses no tokens.
+        argv: ["agy", "-p", "/usage", "--output-format", "json"],
+        timeout_seconds: 60,
+      },
+      // Each group has its own 5-hour and weekly limit. A spent group does not
+      // block another, so a resume moves to a group with headroom. Models are
+      // in preference order; ids are from `agy models` (1.5.21).
+      groups: [
+        {
+          id: "gemini",
+          match: "Gemini Models",
+          models: [
+            "gemini-4-neon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-high",
+            "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low",
+            "gemini-4-carbon-medium", "gemini-4-carbon-low",
+            "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+            "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "gemini-pro-orchestrator-argon",
+          ],
+        },
+        {
+          id: "claude-gpt",
+          match: "Claude and GPT models",
+          models: [
+            "claude-opus-5-5-high", "claude-sonnet-5-5-high",
+            "claude-opus-5-5-medium", "claude-opus-5-5-low",
+            "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low",
+          ],
+        },
+      ],
+      reported: "agy -p /usage --output-format json gives reset_time per bucket; 1970-01-01T00:00:00Z means the bucket has not started.",
+      sources: [
+        "https://antigravity.google/docs/cli/commands/usage",
+        "https://antigravity.google/docs/plans",
+      ],
+    },
+    claude: {
+      label: "Claude Code (Pro, Max, Team)",
+      windows: [
+        { id: "5h", hours: 5, anchor: "rolling", note: "Starts at the first message; resets in full five hours later. Verified Ultra has no five-hour limit." },
+        { id: "weekly", hours: 168, anchor: "account", note: "Fixed day and time assigned to the account." },
+      ],
+      check_hours: 5,
+      reported: "The limit message names the reset time (\"resets 3pm (America/Chicago)\"); API errors carry anthropic-ratelimit-*-reset or retry-after.",
+      sources: [
+        "https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work",
+      ],
+    },
+    codex: {
+      label: "OpenAI Codex CLI (ChatGPT Plus, Pro, Business)",
+      windows: [
+        { id: "5h", hours: 5, anchor: "rolling", note: "Plus and Standard Business. Pro currently has no five-hour limit." },
+        { id: "weekly", hours: 168, anchor: "account", note: "Weekly limits may also apply; the period follows the last weekly reset." },
+      ],
+      check_hours: 5,
+      reported: "The limit message says \"try again at <time>\" or \"try again in <duration>\"; /status shows reset times in a session.",
+      sources: [
+        "https://developers.openai.com/codex/pricing",
+        "https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan",
+      ],
+    },
+    cursor: {
+      label: "Cursor CLI (The X Subscription weekly pool; legacy plans monthly)",
+      windows: [
+        { id: "weekly", hours: 168, anchor: "account", note: "The X Subscription: one weekly pool for first-party models, shared with Grok Bot and the Grok apps." },
+        { id: "monthly", hours: 720, anchor: "billing", note: "Legacy Pro, Pro+, Ultra, Teams: monthly with the billing cycle." },
+      ],
+      // The anchor day is not exposed to the CLI, so a reset can fall on any
+      // day. Daily is the smallest check that cannot miss it by more than a day.
+      check_hours: 24,
+      reported: "cursor-agent about --format json shows subscriptionTier only (CLI 2026.12.04); the reset date is on the dashboard. A limit message that names a time is used.",
+      sources: [
+        "https://cursor.com/help/models-and-usage/usage-limits",
+      ],
+    },
+    "grok-bot": {
+      label: "Grok Bot (The X Subscription weekly pool)",
+      windows: [
+        { id: "weekly", hours: 168, anchor: "account", note: "Same weekly pool as Cursor on The X Subscription." },
+      ],
+      check_hours: 24,
+      reported: "No external door; resumed by a Grok Bot routine. The next reset date is at grok.com/dashboard/usage.",
+      sources: [
+        "https://cursor.com/help/models-and-usage/usage-limits",
+      ],
+    },
+  },
+}

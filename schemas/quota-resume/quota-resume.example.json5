@@ -20,7 +20,10 @@
       timeout_seconds: 1800,
     },
     {
-      // A fresh Antigravity session, five hours after the window closed.
+      // An Antigravity session with no window: agent-bus reads the real reset
+      // times from `agy -p /usage`, and if the Gemini group is spent while
+      // Claude and GPT models have room, it resumes there instead of waiting.
+      // route_groups: false keeps it on Gemini.
       id: "agy-example",
       app: "agy",
       version: "1.5.21",
@@ -28,7 +31,20 @@
       cwd: "Z:\\code\\github.com\\dev-centr\\agent-bus",
       prompt: "Run the agent-bus test suite and report failures.",
       queued_at: "2026-12-05T01:00:00-06:00",
-      window: { kind: "rolling", hours: 5 },
+      model: "gemini-4-neon-high",
+      route_groups: true,
+      enabled: false,
+    },
+    {
+      // No window and no probe: Claude Code is checked five hours after it
+      // stalled (its smallest published window), unless the quota answer
+      // named a reset time.
+      id: "claude-example",
+      app: "claude",
+      version: "0.0.0",
+      operation: "acp-session-prompt",
+      prompt: "The usage window has reset. Continue where you stopped.",
+      queued_at: "2026-12-05T01:00:00-06:00",
       enabled: false,
     },
     {

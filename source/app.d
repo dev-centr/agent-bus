@@ -9,7 +9,9 @@ import agentbus.cli : run;
 int main(string[] argv)
 {
     auto profiles = buildPath(getcwd(), "profiles");
-    if (!exists(profiles))
+    import std.algorithm : canFind;
+
+    if (!exists(profiles) && !argv.canFind("--profiles"))
     {
         stderr.writeln("No profiles directory in the working directory. Pass --profiles.");
     }

@@ -12,7 +12,7 @@ The state-database writer is the last door. Do not run it on a live Cursor datab
 
 ACP doors (`acp_launch` plus an `acp` flow per operation) sit after the harness MCP and before the CLI wrapper. `acp-probe` checks an agent without sending a prompt. Never pass `--auth-method` or run a harness login on the person's behalf.
 
-`quota-resume` re-prompts stalled sessions after a usage window resets. Its registry is JSON5 checked against `schemas/quota-resume/quota-resume.schema.json`. Do not register a scheduled task for it without the person's yes; `docs/design/quota-resume.adoc` lists the command to schedule.
+`quota-resume` re-prompts stalled sessions after a usage window resets. Its registry is JSON5 checked against `schemas/quota-resume/quota-resume.schema.json`. Do not register a scheduled task for it without the person's yes; `docs/design/quota-resume.adoc` lists the command to schedule. Reset windows per harness are data in `schemas/quota-resume/quota-providers.json5` (embedded at build time); cite a source for every change there.
 
 `--model` and `--style` read the prose catalog in `dev-centr/agent-rules`. Keep `embeddedCatalog` in `source/agentbus/style.d` equal to `catalogs/model-style-profiles.sdl`; the unit test compares them when the agent-rules checkout is present.
 

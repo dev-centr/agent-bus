@@ -1,6 +1,6 @@
 module agentbus.cli;
 
-enum catalogVersion = "0.3.0";
+enum catalogVersion = "0.4.0";
 
 import std.conv : to;
 import std.stdio : stderr, writeln;
@@ -24,13 +24,17 @@ Commands:
   style-brief    --model SLUG [--style MODE]
   acp-probe      --app A --version V [--cwd DIR] [--try-session]
   quota-resume   list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
+                 [--no-probe] [--log FILE]
 
 An acp door runs the ACP session itself. A cli door prints its command
 unless --run is set. --dry-run prints what would run and sends nothing.
 --model sets the harness model (ACP session/set_model, or the profile's
 model_args on a cli door) and puts the per-model prose brief from the
 agent-rules catalog ahead of --text. --style picks another prose mode;
---style none sends the text as given.";
+--style none sends the text as given.
+quota-resume waits for each entry's own next check: a reset time the
+harness reports (a usage probe or the quota answer), else the provider
+table's smallest window, else 24 hours. --log appends output to FILE.";
 
 struct Args
 {
@@ -53,12 +57,14 @@ struct Args
     string now;
     string model;
     string style;
+    string logPath;
     long timeoutSeconds = 1800;
     bool worstCase;
     bool iUnderstand;
     bool runCliDoor;
     bool dryRun;
     bool trySession;
+    bool noProbe;
 }
 
 int run(string[] argv, string defaultProfiles)
@@ -474,6 +480,10 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         args.trySession = true;
         index++;
         return true;
+    case "--no-probe":
+        args.noProbe = true;
+        index++;
+        return true;
     default:
         break;
     }
@@ -555,6 +565,9 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         break;
     case "--now":
         args.now = value;
+        break;
+    case "--log":
+        args.logPath = value;
         break;
     default:
         error = "Unknown argument " ~ flag;

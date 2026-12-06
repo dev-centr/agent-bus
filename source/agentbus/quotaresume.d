@@ -17,9 +17,10 @@ import std.string : indexOf, split, strip, toLower;
 import std.typecons : Rebindable;
 
 import agentbus.json5 : Json5Error, parseJson5;
+import agentbus.quotareset : NextCheck, ProviderTable, loadProviders, tableCheck;
 
 enum registrySchemaId = "agent-bus/quota-resume/1";
-enum stateSchemaId = "agent-bus/quota-resume-state/1";
+enum stateSchemaId = "agent-bus/quota-resume-state/2";
 
 class RegistryError : Exception
 {
@@ -31,7 +32,8 @@ class RegistryError : Exception
 
 struct Window
 {
-    /// `at`, `rolling`, or `weekly`.
+    /// `at`, `rolling`, or `weekly`. Empty when the entry leaves the window
+    /// to the provider table (schemas/quota-resume/quota-providers.json5).
     string kind;
     SysTime resetAt;
     long hoursLong;
@@ -65,6 +67,12 @@ struct ResumeEntry
     string queuedAtText;
     Window window;
     Retry retry;
+    /// Model slug to resume with. Empty keeps the harness default.
+    string model;
+    /// Move to another model group with headroom (Antigravity). Default true.
+    bool routeGroups = true;
+    /// Prose mode for the per-model brief; `none` sends the prompt as given.
+    string style;
 }
 
 struct EntryState
@@ -77,6 +85,15 @@ struct EntryState
     string lastMessage;
     string doneAt;
     string sessionId;
+    /// Next check computed from a reported reset, a probe, or the provider
+    /// table. Overrides the entry's window once set.
+    string nextCheckAt;
+    /// reported, probe, table, fallback, or window.
+    string nextCheckSource;
+    string nextCheckNote;
+    string probedAt;
+    /// The model a probe routed the last try to.
+    string routedModel;
 }
 
 /// Harnesses with no external door. Their stalled chats resume through that
@@ -144,9 +161,16 @@ private ResumeEntry parseEntry(JSONValue item, size_t index)
         entry.enabled = item["enabled"].type == JSONType.true_;
     if ("timeout_seconds" in item)
         entry.timeoutSeconds = positive(item["timeout_seconds"], where ~ " timeout_seconds");
-    if ("window" !in item || item["window"].type != JSONType.object)
-        throw new RegistryError(where ~ " needs a window object.");
-    entry.window = parseWindow(item["window"], where);
+    if ("window" in item)
+    {
+        if (item["window"].type != JSONType.object)
+            throw new RegistryError(where ~ " window must be an object.");
+        entry.window = parseWindow(item["window"], where);
+    }
+    entry.model = optional(item, "model");
+    entry.style = optional(item, "style");
+    if ("route_groups" in item)
+        entry.routeGroups = item["route_groups"].type == JSONType.true_;
     if ("retry" in item)
     {
         auto retry = item["retry"];
@@ -226,11 +250,53 @@ struct Decision
     string reason;
     SysTime nextAt;
     bool hasNext;
+    /// Where nextAt came from: reported, probe, table, fallback, window.
+    string source;
+    /// Ask the harness for its real reset time before waiting on the table.
+    bool needsProbe;
+}
+
+/// The first time worth checking, and where it came from: a check stored
+/// in state (reported or probed), the entry's own window, the provider
+/// table, or the 24-hour fallback.
+NextCheck firstCheck(ResumeEntry entry, const(EntryState)* state, const(ProviderTable) table)
+{
+    NextCheck next;
+    if (state !is null && state.nextCheckAt.length)
+    {
+        try
+        {
+            next.at = SysTime.fromISOExtString(state.nextCheckAt);
+            next.source = state.nextCheckSource.length ? state.nextCheckSource : "state";
+            next.note = state.nextCheckNote;
+            return next;
+        }
+        catch (Exception)
+        {
+        }
+    }
+    if (entry.window.kind.length)
+    {
+        next.at = resetAfter(entry.window, entry.queuedAt);
+        next.source = "window";
+        next.note = entry.window.kind ~ " window in the registry";
+        return next;
+    }
+    return tableCheck(table, entry.app, entry.queuedAt);
+}
+
+/// Decides whether `entry` should be re-prompted at `now`, with the
+/// embedded provider table.
+Decision decide(ResumeEntry entry, const(EntryState)* state, SysTime now)
+{
+    return decide(entry, state, now, loadProviders(""));
 }
 
 /// Decides whether `entry` should be re-prompted at `now`. `state` is null
 /// when the entry has never run, or was re-queued with a new queued_at.
-Decision decide(ResumeEntry entry, const(EntryState)* state, SysTime now)
+/// `needsProbe` is set when the harness can report its reset time and has
+/// not been asked yet, so the caller probes before trusting the table.
+Decision decide(ResumeEntry entry, const(EntryState)* state, SysTime now, const(ProviderTable) table)
 {
     import std.algorithm : canFind;
 
@@ -250,12 +316,20 @@ Decision decide(ResumeEntry entry, const(EntryState)* state, SysTime now)
         decision.reason = "done at " ~ state.doneAt;
         return decision;
     }
-    auto reset = resetAfter(entry.window, entry.queuedAt);
+    auto check = firstCheck(entry, state, table);
+    auto reset = check.at;
+    decision.source = check.source;
+    auto info = table.find(entry.app);
+    bool probedOnce = state !is null && state.probedAt.length;
     if (now < reset)
     {
-        decision.reason = "waiting for the window to reset";
+        decision.reason = "waiting for the window to reset (" ~ check.source
+            ~ (check.note.length ? ": " ~ check.note : "") ~ ")";
         decision.nextAt = reset;
         decision.hasNext = true;
+        // The table is a guess; a harness that reports its reset is asked once.
+        if (info !is null && info.hasProbe && !probedOnce && check.source != "window")
+            decision.needsProbe = true;
         return decision;
     }
     if (state !is null && state.attempts >= entry.retry.maxAttempts)
@@ -268,7 +342,7 @@ Decision decide(ResumeEntry entry, const(EntryState)* state, SysTime now)
         decision.reason = "gave up after " ~ to!string(state.quotaHits) ~ " quota answers";
         return decision;
     }
-    if (state !is null && state.lastAttemptAt.length)
+    if (state !is null && state.lastAttemptAt.length && state.lastResult != "quota")
     {
         auto next = SysTime.fromISOExtString(state.lastAttemptAt) + minutes(entry.retry.everyMinutes);
         if (now < next)
@@ -293,12 +367,24 @@ void record(ref EntryState state, ResumeEntry entry, string outcome, string mess
     state.lastMessage = message.length > 800 ? message[0 .. 800] : message;
     if (sessionId.length)
         state.sessionId = sessionId;
+    state.nextCheckAt = "";
+    state.nextCheckSource = "";
+    state.nextCheckNote = "";
     if (outcome == "ok")
         state.doneAt = state.lastAttemptAt;
     else if (outcome == "quota")
         state.quotaHits++;
     else
         state.attempts++;
+}
+
+/// Stores the next check on the entry's state.
+void setNextCheck(ref EntryState state, ResumeEntry entry, NextCheck next)
+{
+    state.queuedAt = entry.queuedAtText;
+    state.nextCheckAt = next.at.toUTC.toISOExtString();
+    state.nextCheckSource = next.source;
+    state.nextCheckNote = next.note.length > 300 ? next.note[0 .. 300] : next.note;
 }
 
 /// The state for `entry`, or null when it was never run for this queued_at.
@@ -329,6 +415,11 @@ EntryState[string] loadState(string path)
         state.lastMessage = optional(item, "last_message");
         state.doneAt = optional(item, "done_at");
         state.sessionId = optional(item, "session_id");
+        state.nextCheckAt = optional(item, "next_check_at");
+        state.nextCheckSource = optional(item, "next_check_source");
+        state.nextCheckNote = optional(item, "next_check_note");
+        state.probedAt = optional(item, "probed_at");
+        state.routedModel = optional(item, "routed_model");
         all[id] = state;
     }
     return all;
@@ -351,6 +442,11 @@ void saveState(string path, EntryState[string] all)
         item["last_message"] = state.lastMessage;
         item["done_at"] = state.doneAt;
         item["session_id"] = state.sessionId;
+        item["next_check_at"] = state.nextCheckAt;
+        item["next_check_source"] = state.nextCheckSource;
+        item["next_check_note"] = state.nextCheckNote;
+        item["probed_at"] = state.probedAt;
+        item["routed_model"] = state.routedModel;
         entries[id] = item;
     }
     JSONValue root;
@@ -524,10 +620,20 @@ unittest
     EntryState[string] all;
     EntryState fresh;
     record(fresh, entries[0], "quota", "usage limit", "", after);
+    // A quota answer waits for the next check run stores, not every_minutes.
+    NextCheck table;
+    table.at = after + hours(5);
+    table.source = "table";
+    setNextCheck(fresh, entries[0], table);
     all[entries[0].id] = fresh;
-    auto retryLater = decide(entries[0], stateFor(all, entries[0]), after + minutes(10));
-    assert(!retryLater.due && retryLater.hasNext);
+    auto retryLater = decide(entries[0], stateFor(all, entries[0]), after + minutes(31));
+    assert(!retryLater.due && retryLater.hasNext && retryLater.source == "table", retryLater.reason);
+    assert(decide(entries[0], stateFor(all, entries[0]), after + hours(5)).due);
+    record(all[entries[0].id], entries[0], "failed", "boom", "", after);
+    assert(all[entries[0].id].nextCheckAt.length == 0, "a new try clears the stored check");
+    assert(!decide(entries[0], stateFor(all, entries[0]), after + minutes(10)).due, "failed waits every_minutes");
     assert(decide(entries[0], stateFor(all, entries[0]), after + minutes(31)).due);
+    all[entries[0].id].attempts = 0;
 
     record(all[entries[0].id], entries[0], "failed", "boom", "", after + minutes(31));
     record(all[entries[0].id], entries[0], "failed", "boom", "", after + minutes(62));
@@ -575,4 +681,42 @@ unittest
         assert(exc.msg.indexOf("needs version") >= 0, exc.msg);
     }
     assert(threw);
+}
+
+unittest
+{
+    import agentbus.quotareset : loadProviders;
+
+    auto entries = parseRegistry(`{schema: "agent-bus/quota-resume/1", entries: [
+      {id: "c", app: "claude", version: "1", operation: "acp-session-prompt", prompt: "go", queued_at: "2026-12-06T10:00:00Z"},
+      {id: "a", app: "agy", version: "1.5.21", operation: "acp-session-prompt", prompt: "go", queued_at: "2026-12-06T10:00:00Z", model: "gemini-4-neon-high", route_groups: false, style: "none"},
+      {id: "u", app: "unknown-harness", version: "1", operation: "acp-session-prompt", prompt: "go", queued_at: "2026-12-06T10:00:00Z"},
+    ]}`);
+    auto table = loadProviders("");
+    auto start = SysTime.fromISOExtString("2026-12-06T10:00:00Z");
+    assert(entries[1].model == "gemini-4-neon-high" && !entries[1].routeGroups && entries[1].style == "none");
+    assert(entries[0].routeGroups);
+
+    // No window: the provider table's smallest window, then 24h for an unknown harness.
+    auto claude = decide(entries[0], null, start + hours(1), table);
+    assert(!claude.due && claude.source == "table" && claude.nextAt == start + hours(5), claude.reason);
+    assert(decide(entries[0], null, start + hours(5), table).due);
+    auto unknown = decide(entries[2], null, start + hours(6), table);
+    assert(!unknown.due && unknown.source == "fallback" && unknown.nextAt == start + hours(24));
+
+    // Antigravity reports its reset, so it is probed before the table is trusted.
+    auto agy = decide(entries[1], null, start + hours(1), table);
+    assert(!agy.due && agy.needsProbe);
+    EntryState probed;
+    probed.queuedAt = entries[1].queuedAtText;
+    probed.probedAt = "2026-12-06T11:00:00Z";
+    NextCheck reported;
+    reported.at = start + hours(2);
+    reported.source = "probe";
+    setNextCheck(probed, entries[1], reported);
+    EntryState[string] all;
+    all["a"] = probed;
+    auto after = decide(entries[1], stateFor(all, entries[1]), start + hours(1), table);
+    assert(!after.needsProbe && after.source == "probe" && after.nextAt == start + hours(2));
+    assert(decide(entries[1], stateFor(all, entries[1]), start + hours(2), table).due);
 }

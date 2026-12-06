@@ -21,13 +21,74 @@ On 2026-11-30 at 01:50 (America/Chicago) the Grok Bot usage window ran out. Work
 * Registry: JSON5, edited by people and agents, checked against `schemas/quota-resume/quota-resume.schema.json`. Default path `%LOCALAPPDATA%\AgentWorkspace\coordination\agent-bus\quota-resume.json5`, or `$XDG_STATE_HOME/agent-bus/quota-resume.json5`, or `AGENT_BUS_QUOTA_RESUME`, or `--registry`.
 * State: `quota-resume.state.json` beside it, written only by agent-bus, so the registry keeps its comments. State is keyed by entry id and `queued_at`. Changing `queued_at` re-queues the entry.
 
-Windows:
+Windows, when an entry sets one:
 
 * `at`: a known reset time.
 * `rolling`: reset *hours* after `queued_at`.
 * `weekly`: a weekday and time, in a fixed offset or the machine's local zone.
 
-An entry is due when its first reset after `queued_at` has passed, it is not done, it has not used up `max_attempts` failed tries or `max_quota_hits` quota answers, and `every_minutes` have passed since the last try. A quota answer (the harness says the window is still spent) waits and tries again. A login error counts as a failed try and is reported. A retry of a new session reuses the session the first try opened.
+An entry can leave `window` out. Then agent-bus finds the reset itself (next section).
+
+An entry is due when its next check has passed, it is not done, it has not used up `max_attempts` failed tries or `max_quota_hits` quota answers, and, after a failed try, `every_minutes` have passed. A quota answer sets a new next check (next section). A login error counts as a failed try and is reported. A retry of a new session reuses the session the first try opened.
+
+== When to check again
+
+Ryan's rule (2026-12-06): quotas do not reset every 15 minutes, so do not poll like they do. Read the reset time where the harness gives it; else use the smallest window the harness publishes; else wait a day.
+
+Each entry's next check is stored in the state file as `next_check_at` with `next_check_source`:
+
+. `reported` or `probe`: a time the harness gave.
+* A read-only probe, where the provider table names one. Antigravity: `agy -p /usage --output-format json` prints every model group's buckets with `remaining_fraction` and `reset_time` (UTC; `1970-01-01T00:00:00Z` means the bucket has not started). It uses no tokens. A new entry is probed once before the table is trusted, and again before each resume.
+* The quota answer itself: an ISO 8601 time on a line about resetting, `try again in 2h 5m` or `in 2 hours 5 minutes`, a clock time (`resets 3pm`, `try again at 4:12 PM`, taken as the next such time in the machine's zone), `Retry-After: <seconds>`, or Claude Code's `usage limit reached|<unix time>`.
+. `window`: the entry's own `window`, when it sets one.
+. `table`: `check_hours` from `schemas/quota-resume/quota-providers.json5`, counted from `queued_at` or from the quota answer.
+. `fallback`: `fallback_hours` (24) for a harness the table does not list.
+
+=== Provider table
+
+The table is data, JSON5 checked against `schemas/quota-resume/quota-providers.schema.json`. It is built into the binary (`import("quota-providers.json5")`). A copy named `quota-providers.json5` beside the registry overrides it on one machine without a rebuild. Sources were read on 2026-12-06.
+
+[cols="1,2,1,2",options="header"]
+|===
+| app | Published windows | check_hours | Reported reset
+
+| `agy` (Antigravity)
+| Per model group (Gemini models; Claude and GPT models), each with a five-hour and a weekly limit. Paid Pro refreshes every five hours until the weekly limit; Free and AI Plus weekly. https://antigravity.google/docs/cli/commands/usage[CLI /usage], https://antigravity.google/docs/plans[plans]
+| 5
+| `agy -p /usage --output-format json` per bucket (checked with agy 1.5.21)
+
+| `claude` (Claude Code)
+| Five-hour session from the first message; weekly limit at a fixed time per account. https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work[Claude help]
+| 5
+| The limit message names the reset time
+
+| `codex` (Codex CLI)
+| Plus and Standard Business: five-hour and weekly. Pro: weekly only. https://developers.openai.com/codex/pricing[Codex pricing], https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan[OpenAI help]
+| 5
+| "try again at" / "try again in" in the limit message
+
+| `cursor` (Cursor CLI)
+| The X Subscription: weekly pool shared with Grok Bot and the Grok apps. Legacy plans (Ryan's desktop reports Pro+): monthly with the billing cycle. https://cursor.com/help/models-and-usage/usage-limits[Cursor help]
+| 24
+| None in the CLI. `cursor-agent about --format json` gives `subscriptionTier` only (2026.12.04); the date is on the dashboard
+
+| `grok-bot`
+| The X Subscription weekly pool (same source)
+| 24
+| No external door
+|===
+
+`check_hours` is the smallest published window. Where the window is weekly or monthly with an anchor the CLI does not expose, a reset can fall on any day, so the check is daily. Anything else gets 24 hours.
+
+=== Model groups
+
+Antigravity meters quota per model group, and a spent group does not block another. Before a resume, agent-bus probes and:
+
+* resumes in the entry's own group (from its `model`) when that group has headroom;
+* otherwise, unless `route_groups: false`, resumes in the first open group with that group's first listed model, set through ACP `session/set_model` (or the profile's `model_args` on a CLI door) and with that model's prose brief from the style catalog;
+* otherwise stores the earliest time any allowed group opens. A group is closed until the latest reset of its spent buckets, so a spent weekly bucket outlasts a fresh five-hour one.
+
+The model used is recorded as `routed_model`. Group names and model ids come from `agy models` and `/usage` with agy 1.5.21; when Google renames a group, update `match` in the table.
 
 == Doors
 
@@ -39,27 +100,39 @@ Grok Bot has no external door. An entry with `app: "grok-bot"` is listed and nev
 
 == Scheduling
 
-`check` only reports. `run` does the work. A lock file (`quota-resume.json5.lock`) stops two runs from overlapping for up to three hours.
+`check` only reports, though it keeps what a probe learned. `run` does the work. A lock file (`quota-resume.json5.lock`) stops two runs from overlapping for up to three hours.
 
-Run it every 15 minutes from the shared timer. Until `routine-timer` has a plain "run this command" job, the machine scheduler is the fallback. These are the commands to register. Nothing registers them for you.
+One per-user Windows scheduled task runs `run` every hour. `run` acts only on entries whose next check has passed, so an hour with nothing due costs one JSON read; probes run only for a new or due entry.
 
-Windows Task Scheduler (per user, only while logged on):
+Why hourly rather than rewriting the trigger to the earliest due time:
+
+* A self-rescheduling task is a chain. A crash, a sleep through the trigger, or a failed `schtasks /Change` (locale-formatted dates, task owned by another user) breaks it, and nothing runs again until someone notices. A fixed hourly trigger heals on the next hour.
+* The windows are five hours to a month. Acting up to an hour after a reset loses little; the 15-minute poll this replaces bought nothing.
+* No elevation and no stored password: a per-user task that runs while Ryan is signed in.
+
+Each run prints `next_due=` so the log shows when work is next expected.
+
+Windows Task Scheduler (per user, only while logged on). `conhost.exe --headless` keeps the console window from flashing every hour, and `--log` appends the output:
 
 [source,powershell]
 ----
-schtasks /Create /TN "agent-bus quota-resume" /SC MINUTE /MO 15 /TR "\"%USERPROFILE%\.local\bin\agent-bus.exe\" --profiles Z:\code\github.com\dev-centr\agent-bus\profiles quota-resume run"
+schtasks /Create /F /TN "agent-bus quota-resume" /SC HOURLY /MO 1 /TR "conhost.exe --headless \"%USERPROFILE%\.local\bin\agent-bus.exe\" --profiles Z:\code\github.com\dev-centr\agent-bus\profiles quota-resume run --log %LOCALAPPDATA%\AgentWorkspace\coordination\agent-bus\quota-resume.log"
 ----
+
+`/TR` must stay under 261 characters. Expand `%USERPROFILE%` and `%LOCALAPPDATA%` when creating it from PowerShell.
 
 cron:
 
 [source,shell]
 ----
-*/15 * * * * agent-bus --profiles "$HOME/code/github.com/dev-centr/agent-bus/profiles" quota-resume run >> "$HOME/.local/state/agent-bus/quota-resume.log" 2>&1
+0 * * * * agent-bus --profiles "$HOME/code/github.com/dev-centr/agent-bus/profiles" quota-resume run --log "$HOME/.local/state/agent-bus/quota-resume.log"
 ----
 
 == Not done yet
 
 * End-to-end runs against Cursor wait on `cursor-agent login`. Initialize already works. session/new answers auth required until the CLI is logged in.
 * The `agy` CLI doors are copied from its help text and have not been run.
-* Quota answers are detected by phrases in the agent's reply or error. Each harness's real wording should be added to `quotaPhrases` when it is first seen.
+* Quota answers are detected by phrases in the agent's reply or error. Each harness's real wording should be added to `quotaPhrases` when it is first seen, and its reset wording to `parseResetText`.
+* Only Antigravity has a probe. Claude Code and Codex show usage only in interactive slash commands; there is no read-only command to call yet, so they rely on the quota answer and the table.
+* Grok Bot and Cursor on The X Subscription share one weekly pool. The table checks each daily; it does not yet link them.
 * A `routine-timer` schedule kind for "when the window resets" would let the shared ledger own these entries.

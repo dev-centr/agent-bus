@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dev-centr/agent-bus/main/schemas/quota-resume/quota-providers.schema.json",
+  "title": "agent-bus quota-resume provider windows",
+  "description": "Published usage windows and reset sources per harness. agent-bus quota-resume uses a reported reset first, then check_hours, then fallback_hours. Written as JSON5.",
+  "type": "object",
+  "required": ["schema", "fallback_hours", "providers"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "agent-bus/quota-providers/1" },
+    "checked": { "type": "string", "format": "date", "description": "When the sources were last read." },
+    "fallback_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 24,
+      "description": "Next check for a harness with no entry here and no reported reset."
+    },
+    "providers": {
+      "type": "object",
+      "description": "Keyed by profile folder (the registry entry's app).",
+      "additionalProperties": { "$ref": "#/$defs/provider" }
+    }
+  },
+  "$defs": {
+    "provider": {
+      "type": "object",
+      "required": ["windows", "check_hours", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string" },
+        "windows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "hours", "anchor"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "hours": { "type": "integer", "minimum": 1 },
+              "anchor": {
+                "enum": ["rolling", "account", "billing"],
+                "description": "rolling: starts at first use. account: fixed time assigned to the account. billing: follows the billing cycle."
+              },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "check_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Hours after a quota answer before the next check when no reset time was reported. The smallest published window, capped at a day when the anchor is unknown."
+        },
+        "probe": {
+          "type": "object",
+          "required": ["kind", "argv"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "enum": ["agy-usage-json"], "description": "Parser for the probe's output." },
+            "argv": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "timeout_seconds": { "type": "integer", "minimum": 1, "default": 60 }
+          },
+          "description": "A read-only command that reports remaining quota and reset times."
+        },
+        "groups": {
+          "type": "array",
+          "description": "Model groups that each have their own limits. A resume moves to a group with headroom.",
+          "items": {
+            "type": "object",
+            "required": ["id", "match", "models"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+              "match": { "type": "string", "description": "Group name in the probe output, compared without case." },
+              "models": { "type": "array", "items": { "type": "string" }, "description": "Model slugs in preference order." }
+            }
+          }
+        },
+        "reported": { "type": "string", "description": "Where the harness reports its reset time, if anywhere." },
+        "sources": { "type": "array", "minItems": 1, "items": { "type": "string", "format": "uri" } }
+      }
+    }
+  }
+}
