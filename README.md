@@ -70,6 +70,15 @@ agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation 
 
 `--model` also puts the per-model prose brief ahead of `--text`. The brief comes from `catalogs/model-style-profiles.sdl` in [dev-centr/agent-rules](https://github.com/dev-centr/agent-rules) (found through `AGENT_RULES_PATH`, `CODE_ROOT`, or `code`), with an embedded copy as the fallback. It is the same brief [dev-centr/harness](https://github.com/dev-centr/harness) writes when it spawns a node. `--style MODE` picks another prose mode and `--style none` sends the text as given.
 
+## Email envelope delivery
+
+`deliver-email` routes an RFC-5322 or JSON email envelope (for example from [gent-mail](https://github.com/dev-centr/gent-mail)) to the matching harness door. It infers the harness and optional `+chatId` subaddress from `To:`, picks the newest matching profile when `--version` is omitted, and prepends an explicit email-format disclosure header before the body.
+
+```shell
+agent-bus --profiles profiles deliver-email --email-file reply.eml --dry-run
+agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation acp-session-prompt --email-stdin --run
+```
+
 ```shell
 agent-bus --profiles profiles style-brief --model grok-4.7-high
 agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation acp-session-new --model gemini-4-neon-high --cwd <folder> --text "Write the launch post."

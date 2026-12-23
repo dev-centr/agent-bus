@@ -17,6 +17,7 @@
 !/source/**
 !/tools/
 !/tools/**
+!/VERSION
 !/dub.sdl
 !/docs/
 !/docs/**

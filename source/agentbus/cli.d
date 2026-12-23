@@ -1,16 +1,19 @@
 module agentbus.cli;
 
-enum catalogVersion = "0.4.0";
+import std.string : indexOf, join, replace, startsWith, strip;
+
+enum catalogVersion = import("VERSION").strip;
 
 import std.conv : to;
-import std.stdio : stderr, writeln;
-import std.string : indexOf, join, replace, startsWith;
+import std.file : readText;
+import std.stdio : stdin, stderr, writeln;
 
 import agentbus.catalog : loadApp;
 import agentbus.doors : Door, DoorError, repairChecklist, selectDoor;
+import agentbus.email : defaultOperationForApp, EmailEnvelope, formatEmailDisclosurePrompt, parseEmailEnvelope;
 import agentbus.execute : DoorRequest, DoorResult, Outcome, fillArgv, runAcp, runCli;
 import agentbus.state : ComposerNotFound, LiveDatabaseRefused, writeUserBubble;
-import agentbus.versioning : Profile, VersionError, resolveProfile;
+import agentbus.versioning : parseVersion, Profile, VersionError, resolveProfile;
 
 enum usage = "Usage: agent-bus [--profiles DIR] COMMAND [flags]
 
@@ -19,8 +22,11 @@ Commands:
   resolve        --app A --version V --operation OP
   repair-needed  --app A --version V --profile-version P --operation OP
   submit         --app A --version V --operation OP [--chat-id ID] [--text T]
+                 [--email-file FILE | --email-stdin]
                  [--cwd DIR] [--timeout SECONDS] [--permission reject|allow-once|allow-always]
                  [--auth-method ID] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
+  deliver-email  (--email-file FILE | --email-stdin) [--app A] [--version V] [--operation OP]
+                 [--chat-id ID] [--cwd DIR] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
   style-brief    --model SLUG [--style MODE]
   acp-probe      --app A --version V [--cwd DIR] [--try-session]
   quota-resume   list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
@@ -28,6 +34,8 @@ Commands:
 
 An acp door runs the ACP session itself. A cli door prints its command
 unless --run is set. --dry-run prints what would run and sends nothing.
+--email-file / --email-stdin accepts an RFC-5322 or JSON email envelope and
+prepends an explicit email-format disclosure block before the body.
 --model sets the harness model (ACP session/set_model, or the profile's
 model_args on a cli door) and puts the per-model prose brief from the
 agent-rules catalog ahead of --text. --style picks another prose mode;
@@ -58,6 +66,8 @@ struct Args
     string model;
     string style;
     string logPath;
+    string emailFile;
+    bool emailStdin;
     long timeoutSeconds = 1800;
     bool worstCase;
     bool iUnderstand;
@@ -96,8 +106,20 @@ int run(string[] argv, string defaultProfiles)
     case "quota-resume":
         import agentbus.quotarun : quotaResume;
         return quotaResume(args);
+    case "deliver-email":
+        return deliverEmail(args);
     default:
         break;
+    }
+    if (args.command == "submit" && (args.emailFile.length || args.emailStdin))
+    {
+        EmailEnvelope env;
+        if (!loadEnvelopeArg(args, env, error))
+        {
+            stderr.writeln(error);
+            return 1;
+        }
+        applyEmailDisclosure(args, env);
     }
     Door door;
     if (!resolveDoor(args.profiles, args.app, args.versionText, args.operation, door, error))
@@ -184,6 +206,110 @@ private int styleBrief(Args args)
     writeln("style_catalog=" ~ cat.source);
     writeln(choice.brief);
     return 0;
+}
+
+private bool loadEnvelopeArg(const ref Args args, out EmailEnvelope env, out string error)
+{
+    string raw;
+    try
+    {
+        if (args.emailFile.length)
+            raw = readText(args.emailFile);
+        else if (args.emailStdin)
+        {
+            foreach (chunk; stdin.byChunk(4096))
+                raw ~= cast(string) chunk.idup;
+        }
+        else
+        {
+            error = "Pass --email-file <path> or --email-stdin.";
+            return false;
+        }
+        env = parseEmailEnvelope(raw);
+        return true;
+    }
+    catch (Exception exc)
+    {
+        error = "Could not read email envelope: " ~ exc.msg;
+        return false;
+    }
+}
+
+private void applyEmailDisclosure(ref Args args, const ref EmailEnvelope env)
+{
+    if (!args.chatId.length && env.chatId.length)
+        args.chatId = env.chatId;
+    args.text = formatEmailDisclosurePrompt(env);
+    writeln("format=email");
+    writeln("email_source_format=" ~ env.sourceFormat);
+    if (env.fromAddr.length)
+        writeln("email_from=" ~ env.fromAddr);
+    if (env.toAddr.length)
+        writeln("email_to=" ~ env.toAddr);
+    if (env.subject.length)
+        writeln("email_subject=" ~ env.subject);
+    if (env.conversationId.length)
+        writeln("email_conversation=" ~ env.conversationId);
+    writeln("email_disclosed=true");
+}
+
+private string newestProfileVersion(string profilesDir, string app)
+{
+    auto profiles = loadApp(profilesDir, app);
+    Profile best = profiles[0];
+    auto bestVer = parseVersion(best.versionText);
+    foreach (p; profiles[1 .. $])
+    {
+        auto cur = parseVersion(p.versionText);
+        if (cur.major > bestVer.major
+            || (cur.major == bestVer.major && cur.minor > bestVer.minor)
+            || (cur.major == bestVer.major && cur.minor == bestVer.minor && cur.patch > bestVer.patch))
+        {
+            best = p;
+            bestVer = cur;
+        }
+    }
+    return best.versionText;
+}
+
+private int deliverEmail(Args args)
+{
+    EmailEnvelope env;
+    string error;
+    if (!loadEnvelopeArg(args, env, error))
+    {
+        stderr.writeln(error);
+        return 1;
+    }
+    if (!args.app.length)
+        args.app = env.harness;
+    if (!args.app.length)
+    {
+        stderr.writeln("Could not infer target harness from email envelope; pass --app.");
+        return 1;
+    }
+    if (!args.chatId.length && env.chatId.length)
+        args.chatId = env.chatId;
+    if (!args.operation.length)
+        args.operation = defaultOperationForApp(args.app, args.chatId.length > 0);
+    if (!args.versionText.length)
+    {
+        try
+            args.versionText = newestProfileVersion(args.profiles, args.app);
+        catch (VersionError exc)
+        {
+            stderr.writeln(exc.msg);
+            return 1;
+        }
+    }
+    Door door;
+    if (!resolveDoor(args.profiles, args.app, args.versionText, args.operation, door, error))
+    {
+        stderr.writeln(error);
+        return 1;
+    }
+    applyEmailDisclosure(args, env);
+    return submit(args, door);
 }
 
 private int submit(Args args, Door door)
@@ -442,6 +568,13 @@ bool parseArgs(string[] argv, ref Args args, out string error)
         return require(args.app, "--app", error) && require(args.versionText, "--version", error);
     case "style-brief":
         return require(args.model, "--model", error);
+    case "deliver-email":
+        if (!args.emailFile.length && !args.emailStdin)
+        {
+            error = "deliver-email needs --email-file or --email-stdin.";
+            return false;
+        }
+        return true;
     case "quota-resume":
         if (args.subcommand != "list" && args.subcommand != "check" && args.subcommand != "run")
         {
@@ -482,6 +615,10 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         return true;
     case "--no-probe":
         args.noProbe = true;
+        index++;
+        return true;
+    case "--email-stdin":
+        args.emailStdin = true;
         index++;
         return true;
     default:
@@ -569,6 +706,9 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
     case "--log":
         args.logPath = value;
         break;
+    case "--email-file":
+        args.emailFile = value;
+        break;
     default:
         error = "Unknown argument " ~ flag;
         return false;
@@ -634,4 +774,14 @@ unittest
     assert(parseArgs(["agent-bus", "style-brief", "--model", "grok-4.7-high"], brief, error), error);
     Args noModel;
     assert(!parseArgs(["agent-bus", "style-brief"], noModel, error));
+
+    Args mailArgs;
+    assert(parseArgs(["agent-bus", "deliver-email", "--email-file", "msg.eml", "--dry-run"], mailArgs, error), error);
+    assert(mailArgs.emailFile == "msg.eml" && mailArgs.dryRun);
+    Args mailStdin;
+    assert(parseArgs(["agent-bus", "submit", "--app", "cursor", "--version", "3.33.23", "--operation",
+        "acp-session-new", "--email-stdin"], mailStdin, error), error);
+    assert(mailStdin.emailStdin);
+    Args badMail;
+    assert(!parseArgs(["agent-bus", "deliver-email", "--dry-run"], badMail, error));
 }
