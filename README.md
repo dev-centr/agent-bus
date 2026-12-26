@@ -68,7 +68,7 @@ agent-bus --profiles profiles submit --app cursor --version 3.33.23 --operation 
 
 `--model SLUG` picks the model on the harness that agent-bus drives. On an ACP door it calls `session/set_model` with the id the agent listed for that family (Cursor lists exact ids such as `gemini-4-neon[context=300k,reasoning_effort=high]`, so `gemini-4-neon-high` maps to that entry). On a CLI door it adds the profile's `model_args`.
 
-`--model` also puts the per-model prose brief ahead of `--text`. The brief comes from `catalogs/model-style-profiles.sdl` in [dev-centr/agent-rules](https://github.com/dev-centr/agent-rules) (found through `AGENT_RULES_PATH`, `CODE_ROOT`, or `code`), with an embedded copy as the fallback. It is the same brief [dev-centr/harness](https://github.com/dev-centr/harness) writes when it spawns a node. `--style MODE` picks another prose mode and `--style none` sends the text as given.
+`--model` also puts the per-model prose brief ahead of `--text`. The brief comes from `catalogs/model-style-profiles.sdl` in [dev-centr/agent-rules](https://github.com/dev-centr/agent-rules) (found through `AGENT_RULES_PATH` or `CODE_ROOT`), with an embedded copy as the fallback. It is the same brief [dev-centr/harness](https://github.com/dev-centr/harness) writes when it spawns a node. `--style MODE` picks another prose mode and `--style none` sends the text as given.
 
 ## Email envelope delivery
 

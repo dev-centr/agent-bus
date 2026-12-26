@@ -127,9 +127,8 @@ string[] catalogCandidates()
     string[] paths;
     if (auto rules = environment.get("AGENT_RULES_PATH"))
         paths ~= buildPath(rules, "catalogs", "model-style-profiles.sdl");
-    foreach (name; ["CODE_ROOT", "code"])
-        if (auto root = environment.get(name))
-            paths ~= buildPath([root] ~ tail);
+    if (auto root = environment.get("CODE_ROOT"))
+        paths ~= buildPath([root] ~ tail);
     return paths;
 }
 

@@ -1,6 +1,12 @@
 = Changelog
 :toclevels: 3
 
+== 2026-12-25
+
+=== Hive root env is CODE_ROOT only
+
+* Style-catalog lookup uses `AGENT_RULES_PATH` and `CODE_ROOT` only.
+
 == 2026-12-23
 
 === Email envelope delivery (0.5.1)
