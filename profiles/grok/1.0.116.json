@@ -7,7 +7,7 @@
   ],
   "notes": [
     "Recorded against Grok Build CLI 1.0.116 (d45bc0d81417) [alpha] on Windows.",
-    "This covers the standalone `grok` Build CLI only; the Grok Bot desktop app has no external door.",
+    "This covers the standalone `grok` Build CLI only (requires its own Grok CLI quota/login; Cursor subscriptions cover Cursor and Grok Bot under profiles/grok-bot/, not standalone grok CLI).",
     "Read-only operations use `--permission-mode plan` and never pass `--always-approve`.",
     "Prefer `--prompt-file` for multi-line prompts so cmd/shell shims do not truncate at the first newline.",
     "Authentication (`grok login`) is required before headless calls succeed; `grok models` confirms active auth and available model ids."
