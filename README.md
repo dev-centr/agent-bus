@@ -95,7 +95,25 @@ agent-bus --profiles profiles quota-resume run --dry-run
 agent-bus --profiles profiles quota-resume run
 ```
 
-Schedule `run` every 15 minutes. Grok Bot has no external door, so its entries are reported and resumed by a Grok Bot routine instead. See [docs/design/quota-resume.adoc](docs/design/quota-resume.adoc).
+Schedule `run` hourly; it only acts on entries that are due. See [docs/design/quota-resume.adoc](docs/design/quota-resume.adoc).
+
+## Grok Bot doors (`ipc -> gateway -> cli`)
+
+Grok Bot (`app: "grok-bot"`, desktop `1.15.1`) is distinct from the standalone Grok Build CLI (`app: "grok"`) and Cursor CLI (`app: "cursor"`). `profiles/grok-bot/1.15.1.json` orders its transports by performance:
+
+1. **`ipc`** (fastest, warm): owner-only Windows Named Pipe (`\\.\pipe\agent-bus-grok-bot-<user>`) or POSIX `0600` Unix socket served by `agent-bus grok-bot-bridge serve`.
+2. **`gateway`** (native stateless fallback): in-process DPAPI/CNG Safe Storage decryption (`gateway-descriptor.json` v1–v4) + WinHTTP HTTPS client, with `EnsureSandBox` refresh on `417 pod_hibernated`.
+3. **`cli`** (external fallback): `gbot` (`grok-bot-cli`) CLI wrapper when installed.
+
+Use `--door ipc|gateway|cli` to select a transport explicitly or `--no-fallback` to disable automatic fallback. Fallback only runs on `Outcome.unavailable` and never after `delivery=unknown`.
+
+```shell
+agent-bus --profiles profiles grok-bot-probe --live
+agent-bus --profiles profiles grok-bot-bridge serve
+agent-bus --profiles profiles grok-bot-bridge status
+agent-bus --profiles profiles submit --app grok-bot --version 1.15.1 --operation list-bots
+agent-bus --profiles profiles submit --app grok-bot --version 1.15.1 --operation send-prompt --chat-id General --text "Ping" --wait-reply
+```
 
 ## Profiles
 

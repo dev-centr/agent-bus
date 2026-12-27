@@ -29,6 +29,8 @@ private Profile readProfile(string path)
     auto json = parseJSON(readText(path));
     Profile profile;
     profile.versionText = json["version"].str;
+    if ("ipc_endpoint" in json && json["ipc_endpoint"].type == JSONType.string)
+        profile.ipcEndpoint = json["ipc_endpoint"].str;
     if ("acp_launch" in json && json["acp_launch"].type == JSONType.array)
         foreach (item; json["acp_launch"].array)
             profile.acpLaunch ~= item.str;
@@ -42,10 +44,13 @@ private Profile readProfile(string path)
     {
         profile.operations ~= name;
         storeOptional(profile.mcp, name, spec, "mcp");
+        storeOptional(profile.ipc, name, spec, "ipc");
+        storeOptional(profile.gateway, name, spec, "gateway");
         storeArray(profile.cli, name, spec, "cli");
         storeOptional(profile.hack, name, spec, "hack");
         storeOptional(profile.worstCase, name, spec, "worst_case");
         storeOptional(profile.acp, name, spec, "acp");
+        storeArray(profile.priority, name, spec, "priority");
     }
     return profile;
 }
@@ -110,4 +115,28 @@ unittest
     assert(both.length == 2);
     assert(both[1].acpLaunch == ["cursor-agent", "acp"]);
     assert(both[1].acp["acp-session-prompt"] == "session/prompt");
+
+    mkdirRecurse(buildPath(root, "grok-bot"));
+    write(buildPath(root, "grok-bot", "1.15.1.json"), `{
+        "app": "grok-bot",
+        "version": "1.15.1",
+        "ipc_endpoint": "agent-bus-grok-bot",
+        "operations": {
+            "send-prompt": {
+                "priority": ["ipc", "gateway", "cli"],
+                "mcp": null,
+                "ipc": "sendPrompt",
+                "gateway": "sendPrompt",
+                "cli": ["gbot", "send", "{chatId}", "{text}", "--json"],
+                "hack": null,
+                "worst_case": null
+            }
+        }
+    }`);
+    auto gbot = loadApp(root, "grok-bot");
+    assert(gbot.length == 1);
+    assert(gbot[0].ipcEndpoint == "agent-bus-grok-bot");
+    assert(gbot[0].ipc["send-prompt"] == "sendPrompt");
+    assert(gbot[0].gateway["send-prompt"] == "sendPrompt");
+    assert(gbot[0].priority["send-prompt"] == ["ipc", "gateway", "cli"]);
 }

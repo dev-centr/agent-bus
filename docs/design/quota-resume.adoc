@@ -75,7 +75,7 @@ The table is data, JSON5 checked against `schemas/quota-resume/quota-providers.s
 | `grok-bot`
 | The X Subscription weekly pool (same source)
 | 24
-| No external door
+| Supported via `profiles/grok-bot/1.15.1.json` (`ipc -> gateway -> cli`). Legacy `operation: "none"` entries stay routine-only.
 |===
 
 `check_hours` is the smallest published window. Where the window is weekly or monthly with an anchor the CLI does not expose, a reset can fall on any day, so the check is daily. Anything else gets 24 hours.
@@ -92,11 +92,13 @@ The model used is recorded as `routed_model`. Group names and model ids come fro
 
 == Doors
 
+* `ipc` doors talk to a warm owner-only local bridge (`agent-bus grok-bot-bridge serve`).
+* `gateway` doors talk directly to the harness's HTTPS gateway using its cached desktop session (native DPAPI/CNG Safe Storage on Windows).
 * `acp` doors run the ACP session in-process: initialize, then session/load (or session/new), then session/prompt. Permission requests get the entry's `permission` answer, which defaults to `reject`. A turn longer than `timeout_seconds` is cancelled with session/cancel.
 * `cli` doors run the profile's command line, with placeholders filled one argument at a time, in the entry's `cwd`.
 * `mcp`, `hack`, and `worst_case` doors are refused. quota-resume never writes a harness database.
 
-Grok Bot has no external door. An entry with `app: "grok-bot"` is listed and never run. Grok-side resume is a Grok Bot routine (a one-shot scheduled run that carries the resume prompt), set up from inside Grok Bot.
+Legacy Grok Bot entries with `operation: "none"` are listed and never run (use a Grok Bot routine). Entries with `operation: "send-prompt"` run through `profiles/grok-bot/1.15.1.json` in priority order (`ipc -> gateway -> cli`), never falling back after `delivery=unknown`.
 
 == Scheduling
 

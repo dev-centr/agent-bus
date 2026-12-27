@@ -107,7 +107,7 @@
         { id: "weekly", hours: 168, anchor: "account", note: "Same weekly pool as Cursor on The X Subscription." },
       ],
       check_hours: 24,
-      reported: "No external door; resumed by a Grok Bot routine. The next reset date is at grok.com/dashboard/usage.",
+      reported: "Supported via profiles/grok-bot/1.15.1.json (priority: ipc -> gateway -> cli). Legacy entries with operation: \"none\" stay routine-only. The next reset date is at grok.com/dashboard/usage.",
       sources: [
         "https://cursor.com/help/models-and-usage/usage-limits",
       ],

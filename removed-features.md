@@ -26,7 +26,11 @@ An agent that tries that inherited profile and finds it needs a fix forks this p
 - Cursor desktop chats have no MCP tool and no CLI command that submits into an existing composer. `agent --resume <chatId>` continues a CLI session, which is a different store. The prompt URL always creates a new chat, and overlapping opens do not queue.
 - `cursor-agent acp` (CLI 2026.08.11, beside Cursor 3.33.23) reaches CLI sessions only, the same store as `agent --resume`. It does not reach desktop composers either.
 - ACP `session/cancel` is a notification inside one connection. A cancel sent from a new connection is best effort, and the agent does not confirm it.
-- Grok Bot desktop app has no external door. Its desktop chats resume through Grok Bot routines, not through agent-bus. The standalone Grok Build CLI (`grok 1.0.116`) has its own headless CLI doors recorded under `profiles/grok/1.0.116.json` (`start-headless`, `start-headless-readonly`, `start-headless-file-readonly`, `resume-session`).
+- Grok Bot desktop app (`1.15.1`, `gateway-descriptor.json` v4) is distinct from the standalone Grok Build CLI (`profiles/grok/1.0.116.json`) and Cursor CLI (`profiles/cursor/3.33.23.json`). It has no first-party in-memory UI IPC protocol, so `profiles/grok-bot/1.15.1.json` provides three performance-prioritized doors:
+  1. `ipc` — warm local Named Pipe (`\\.\pipe\agent-bus-grok-bot-<user>`, owner-only ACL) or POSIX `0600` Unix socket served by `agent-bus grok-bot-bridge serve`, keeping the decrypted session, persistent WinHTTP handle, and bot roster warm in memory.
+  2. `gateway` — native in-process DPAPI/CNG Safe Storage decryption + WinHTTP HTTPS gateway client (`listAgents`, `sendPrompt`, `getAgentTranscriptTail`, `getAgentThread`, plus `EnsureSandBox` refresh on `417 pod_hibernated`).
+  3. `cli` — optional `gbot` (`grok-bot-cli`) CLI wrapper fallback when installed.
+  Grok Bot desktop updates can change gateway schemas or Safe Storage layouts; use `--door ipc|gateway|cli` to override explicitly or `--no-fallback` to disable automatic fallback. Fallback only triggers on `Outcome.unavailable` and never after `delivery=unknown`.
 
 ## Worst case: write the harness state database
 

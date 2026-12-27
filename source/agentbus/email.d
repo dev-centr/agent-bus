@@ -63,8 +63,9 @@ string inferHarnessFromAddress(string toAddr, out string extractedChatId) @safe 
     case "codex":
         return "codex";
     case "grok":
-    case "grok-bot":
         return "grok";
+    case "grok-bot":
+        return "grok-bot";
     case "hermes":
         return "hermes";
     case "gent-mail":
@@ -92,6 +93,8 @@ string defaultOperationForApp(string app, bool hasChatId) @safe pure
         return hasChatId ? "acp-session-prompt" : "acp-session-new";
     case "harness":
         return "prompt-node";
+    case "grok-bot":
+        return "send-prompt";
     default:
         return "start-headless";
     }
@@ -292,4 +295,9 @@ unittest
     assert(defaultOperationForApp("agy", false) == "acp-session-new");
     assert(defaultOperationForApp("harness", true) == "prompt-node");
     assert(defaultOperationForApp("codex", false) == "start-headless");
+    assert(inferHarnessFromAddress("grok@example.com") == "grok");
+    string botTarget;
+    assert(inferHarnessFromAddress("grok-bot+General@example.com", botTarget) == "grok-bot");
+    assert(botTarget == "General");
+    assert(defaultOperationForApp("grok-bot", true) == "send-prompt");
 }

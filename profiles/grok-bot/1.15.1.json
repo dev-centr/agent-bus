@@ -1,0 +1,58 @@
+{
+  "app": "grok-bot",
+  "version": "1.15.1",
+  "ipc_endpoint": "agent-bus-grok-bot",
+  "notes": [
+    "Recorded against Grok Bot desktop 1.15.1 on Windows (gateway-descriptor.json v4).",
+    "Grok Bot is distinct from the standalone Grok Build CLI (profiles/grok/1.0.116.json) and Cursor CLI (profiles/cursor/3.33.23.json).",
+    "Doors are prioritized by performance: ipc (warm local Named Pipe / Unix socket bridge via `agent-bus grok-bot-bridge serve`) -> gateway (native in-process DPAPI/Safe Storage + HTTPS gateway client) -> cli (`gbot` / grok-bot-cli wrapper if installed).",
+    "Pass --door ipc|gateway|cli to force one transport, or --no-fallback to disable automatic fallback. Fallback never runs after delivery=unknown."
+  ],
+  "operations": {
+    "list-bots": {
+      "priority": ["ipc", "gateway", "cli"],
+      "mcp": null,
+      "ipc": "listAgents",
+      "gateway": "listAgents",
+      "cli": ["gbot", "bots", "list", "--json"],
+      "hack": null,
+      "worst_case": null
+    },
+    "send-prompt": {
+      "priority": ["ipc", "gateway", "cli"],
+      "mcp": null,
+      "ipc": "sendPrompt",
+      "gateway": "sendPrompt",
+      "cli": ["gbot", "send", "{chatId}", "{text}", "--json"],
+      "hack": null,
+      "worst_case": null
+    },
+    "read-thread": {
+      "priority": ["ipc", "gateway", "cli"],
+      "mcp": null,
+      "ipc": "getTranscriptTail",
+      "gateway": "getTranscriptTail",
+      "cli": ["gbot", "thread", "{chatId}", "--json"],
+      "hack": null,
+      "worst_case": null
+    },
+    "get-thread": {
+      "priority": ["ipc", "gateway", "cli"],
+      "mcp": null,
+      "ipc": "getThread",
+      "gateway": "getThread",
+      "cli": ["gbot", "thread", "{chatId}", "--json"],
+      "hack": null,
+      "worst_case": null
+    },
+    "doctor": {
+      "priority": ["ipc", "gateway", "cli"],
+      "mcp": null,
+      "ipc": "status",
+      "gateway": "status",
+      "cli": ["gbot", "doctor"],
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

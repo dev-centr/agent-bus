@@ -96,9 +96,10 @@ struct EntryState
     string routedModel;
 }
 
-/// Harnesses with no external door. Their stalled chats resume through that
-/// harness's own scheduler (for Grok Bot, a routine).
-immutable string[] noExternalDoor = ["grok-bot"];
+/// Harnesses with no external door. Empty now that Grok Bot has
+/// `profiles/grok-bot/<version>.json`; legacy entries with `operation: "none"`
+/// remain skipped below.
+immutable string[] noExternalDoor = [];
 
 ResumeEntry[] parseRegistry(string text)
 {
@@ -306,9 +307,9 @@ Decision decide(ResumeEntry entry, const(EntryState)* state, SysTime now, const(
         decision.reason = "disabled";
         return decision;
     }
-    if (noExternalDoor.canFind(entry.app))
+    if (entry.operation == "none" || noExternalDoor.canFind(entry.app))
     {
-        decision.reason = entry.app ~ " has no external door; resume it with that harness's own routine";
+        decision.reason = entry.app ~ " operation is none; resume it with that harness's own routine";
         return decision;
     }
     if (state !is null && state.doneAt.length)
@@ -616,6 +617,11 @@ unittest
     auto due = decide(entries[0], null, after);
     assert(due.due, due.reason);
     assert(!decide(entries[2], null, after).due, "grok-bot has no external door");
+    auto gbotActive = entries[2];
+    gbotActive.operation = "send-prompt";
+    gbotActive.versionText = "1.15.1";
+    gbotActive.chatId = "General";
+    assert(decide(gbotActive, null, after).due, "grok-bot with send-prompt is executable");
 
     EntryState[string] all;
     EntryState fresh;

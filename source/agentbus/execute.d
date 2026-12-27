@@ -29,6 +29,16 @@ struct DoorRequest
     string clientVersion;
     /// Model slug for the harness. ACP doors call session/set_model; CLI doors add the profile's model_args.
     string model;
+    /// Optional explicit IPC endpoint path (Windows Named Pipe or POSIX Unix socket).
+    string ipcPath;
+    /// Wait for the bot's reply after sendPrompt succeeds.
+    bool waitReply;
+    /// Optional opaque entry ID cursor for delta reads (`getTranscriptTail`).
+    string afterEntryId;
+    /// Maximum transcript entries to read (`1..200`, default `40`).
+    int limit = 40;
+    /// Thread root id for `getThread`.
+    string threadRootId;
 }
 
 /// The outcome classes the quota-resume queue acts on.
@@ -37,6 +47,7 @@ enum Outcome : string
     ok = "ok",
     quota = "quota",
     auth = "auth",
+    unavailable = "unavailable",
     failed = "failed",
 }
 
@@ -51,6 +62,16 @@ struct DoorResult
     string[] commandLine;
     /// The model id the harness accepted, when --model was set.
     string model;
+    /// Delivery state for messaging doors: accepted, rejected, or unknown.
+    string delivery;
+    /// Confirmed gateway message/entry id when delivery is accepted.
+    string messageId;
+    /// The door kind that produced this result (ipc, gateway, acp, cli, ...).
+    string doorKind;
+    /// Wall-clock elapsed time for the winning attempt, in milliseconds.
+    long latencyMs;
+    /// Ordered trace of doors attempted when running with priority/fallback.
+    string[] tried;
 }
 
 /// Phrases harnesses use when a usage window is spent. Lowercase.
@@ -132,9 +153,102 @@ DoorResult runCli(Door door, DoorRequest request)
     }
     catch (Exception exc)
     {
+        result.doorKind = "cli";
+        result.outcome = Outcome.unavailable;
         result.message = "Could not start " ~ (argv.length ? argv[0] : "?") ~ ": " ~ exc.msg;
     }
+    result.doorKind = "cli";
     return result;
+}
+
+alias DoorRunner = DoorResult delegate(Door door, DoorRequest request);
+
+/// Runs candidate doors in priority order with safe fallback.
+///
+/// Fallback ONLY occurs when a door returns `Outcome.unavailable` and
+/// `delivery != "unknown"`. A request whose delivery state is `unknown` may
+/// already have reached the target, so retrying through another door would
+/// risk duplicating a message.
+DoorResult runDoors(Door[] doors, DoorRequest request, bool allowFallback,
+    bool runCliDoor = true, DoorRunner customRunner = null)
+{
+    import core.time : MonoTime;
+    import std.conv : to;
+    import agentbus.grokbot_gateway : runGrokBotGatewayDoor;
+    import agentbus.grokbot_ipc : runGrokBotIpcDoor;
+
+    DoorResult last;
+    string[] tried;
+    if (doors.length == 0)
+    {
+        last.outcome = Outcome.unavailable;
+        last.message = "No candidate doors resolved.";
+        return last;
+    }
+
+    foreach (idx, door; doors)
+    {
+        auto start = MonoTime.currTime;
+        DoorResult current;
+        if (customRunner !is null)
+        {
+            current = customRunner(door, request);
+        }
+        else
+        {
+            switch (door.kind)
+            {
+            case "ipc":
+                current = runGrokBotIpcDoor(door, request);
+                break;
+            case "gateway":
+                current = runGrokBotGatewayDoor(door, request);
+                break;
+            case "acp":
+                current = runAcp(door, request);
+                break;
+            case "cli":
+                if (!runCliDoor)
+                {
+                    current.outcome = Outcome.unavailable;
+                    current.message = "cli door requires --run";
+                }
+                else
+                {
+                    current = runCli(door, request);
+                }
+                break;
+            default:
+                current.outcome = Outcome.unavailable;
+                current.message = "No automatic runner for door '" ~ door.kind ~ "'.";
+                break;
+            }
+        }
+        current.doorKind = door.kind;
+        current.latencyMs = (MonoTime.currTime - start).total!"msecs";
+
+        string note = door.kind ~ ":" ~ cast(string) current.outcome;
+        if (current.outcome != Outcome.ok && current.message.length)
+        {
+            auto compact = current.message.replace("\r", " ").replace("\n", " ");
+            if (compact.length > 80)
+                compact = compact[0 .. 80];
+            note ~= " (" ~ compact ~ ")";
+        }
+        tried ~= note;
+        current.tried = tried.dup;
+        last = current;
+
+        if (current.outcome == Outcome.ok)
+            return last;
+        if (!allowFallback || idx + 1 >= doors.length)
+            return last;
+        if (current.delivery == "unknown" || current.outcome == Outcome.quota)
+            return last;
+        if (current.outcome != Outcome.unavailable)
+            return last;
+    }
+    return last;
 }
 
 alias TransportFactory = AcpTransport delegate(string[] launch, string cwd);
@@ -461,4 +575,67 @@ unittest
     });
     auto listed = runAcp(door, request, (string[] launch, string cwd) => cast(AcpTransport) lister);
     assert(listed.outcome == Outcome.ok && listed.text.indexOf("Fix CI") >= 0);
+}
+
+unittest
+{
+    Door ipc, gw, cli;
+    ipc.kind = "ipc";
+    gw.kind = "gateway";
+    cli.kind = "cli";
+    DoorRequest req;
+    req.text = "hi";
+
+    // Fallback on unavailable: ipc -> gateway (ok).
+    string[] calls;
+    auto ok = runDoors([ipc, gw, cli], req, true, true, (Door d, DoorRequest r) {
+        calls ~= d.kind;
+        DoorResult res;
+        if (d.kind == "ipc")
+        {
+            res.outcome = Outcome.unavailable;
+            res.message = "pipe absent";
+        }
+        else
+        {
+            res.outcome = Outcome.ok;
+            res.exitCode = 0;
+            res.delivery = "accepted";
+        }
+        return res;
+    });
+    assert(calls == ["ipc", "gateway"]);
+    assert(ok.outcome == Outcome.ok && ok.doorKind == "gateway" && ok.tried.length == 2);
+
+    // No fallback when explicitly disabled.
+    calls = null;
+    auto stopped = runDoors([ipc, gw], req, false, true, (Door d, DoorRequest r) {
+        calls ~= d.kind;
+        DoorResult res;
+        res.outcome = Outcome.unavailable;
+        return res;
+    });
+    assert(calls == ["ipc"] && stopped.outcome == Outcome.unavailable);
+
+    // NEVER fall back after delivery == "unknown" (avoid duplicate prompts).
+    calls = null;
+    auto unknown = runDoors([ipc, gw, cli], req, true, true, (Door d, DoorRequest r) {
+        calls ~= d.kind;
+        DoorResult res;
+        res.outcome = Outcome.failed;
+        res.delivery = "unknown";
+        res.message = "timeout after send";
+        return res;
+    });
+    assert(calls == ["ipc"] && unknown.delivery == "unknown");
+
+    // NEVER fall back on auth or quota failures.
+    calls = null;
+    auto quota = runDoors([gw, cli], req, true, true, (Door d, DoorRequest r) {
+        calls ~= d.kind;
+        DoorResult res;
+        res.outcome = Outcome.quota;
+        return res;
+    });
+    assert(calls == ["gateway"] && quota.outcome == Outcome.quota);
 }

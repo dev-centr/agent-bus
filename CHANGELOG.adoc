@@ -1,6 +1,17 @@
 = Changelog
 :toclevels: 3
 
+== 2026-12-26
+
+=== First-class Grok Bot doors (`ipc -> gateway -> cli`)
+
+* Separated Grok Bot (`app: "grok-bot"`, desktop `1.15.1`, `gateway-descriptor.json` v4) from the standalone Grok Build CLI (`app: "grok"`) and Cursor CLI (`app: "cursor"`).
+* Added multi-door priority routing (`selectDoors` / `runDoors`), `--door auto|mcp|ipc|acp|gateway|cli|hack|worst_case`, `--no-fallback`, `--ipc-path`, `--wait-reply`, `--after`, `--limit`, and `--prompt-file`. Fallback only triggers on `Outcome.unavailable` and never after `delivery=unknown`.
+* Added `agentbus.grokbot_session` (native Windows DPAPI + CNG AES-256-GCM decryption supporting `gateway-descriptor.json` v1–v4, strict URL policy, and secret redaction).
+* Added `agentbus.grokbot_gateway` (persistent WinHTTP keep-alive client with `EnsureSandBox` refresh on `417 pod_hibernated`, `clientNonce` receipt lookup, delta cursor reads, and reply polling).
+* Added `agentbus.grokbot_ipc` (owner-only Windows Named Pipe / POSIX `0600` Unix socket bridge) plus `grok-bot-bridge serve|status|stop` and `grok-bot-probe [--live]` commands.
+* Added `profiles/grok-bot/1.15.1.json`, updated `email.d` routing (`grok-bot` distinct from `grok`), and enabled `quota-resume` execution for `grok-bot` entries with `operation: "send-prompt"` (legacy `operation: "none"` entries remain skipped).
+
 == 2026-12-25
 
 === Hive root env is CODE_ROOT only

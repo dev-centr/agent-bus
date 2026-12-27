@@ -9,9 +9,9 @@ import std.file : readText;
 import std.stdio : stdin, stderr, writeln;
 
 import agentbus.catalog : loadApp;
-import agentbus.doors : Door, DoorError, repairChecklist, selectDoor;
+import agentbus.doors : Door, DoorError, repairChecklist, selectDoor, selectDoors;
 import agentbus.email : defaultOperationForApp, EmailEnvelope, formatEmailDisclosurePrompt, parseEmailEnvelope;
-import agentbus.execute : DoorRequest, DoorResult, Outcome, fillArgv, runAcp, runCli;
+import agentbus.execute : DoorRequest, DoorResult, Outcome, fillArgv, runAcp, runCli, runDoors;
 import agentbus.state : ComposerNotFound, LiveDatabaseRefused, writeUserBubble;
 import agentbus.versioning : parseVersion, Profile, VersionError, resolveProfile;
 
@@ -19,20 +19,28 @@ enum usage = "Usage: agent-bus [--profiles DIR] COMMAND [flags]
 
 Commands:
   version
-  resolve        --app A --version V --operation OP
-  repair-needed  --app A --version V --profile-version P --operation OP
-  submit         --app A --version V --operation OP [--chat-id ID] [--text T]
-                 [--email-file FILE | --email-stdin]
-                 [--cwd DIR] [--timeout SECONDS] [--permission reject|allow-once|allow-always]
-                 [--auth-method ID] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
-  deliver-email  (--email-file FILE | --email-stdin) [--app A] [--version V] [--operation OP]
-                 [--chat-id ID] [--cwd DIR] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
-  style-brief    --model SLUG [--style MODE]
-  acp-probe      --app A --version V [--cwd DIR] [--try-session]
-  quota-resume   list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
-                 [--no-probe] [--log FILE]
+  resolve          --app A --version V --operation OP [--door auto|mcp|ipc|acp|gateway|cli|hack|worst_case]
+  repair-needed    --app A --version V --profile-version P --operation OP
+  submit           --app A --version V --operation OP [--chat-id ID] [--text T | --prompt-file FILE]
+                   [--door auto|mcp|ipc|acp|gateway|cli|hack|worst_case] [--no-fallback]
+                   [--ipc-path PATH] [--wait-reply] [--after ENTRY_ID] [--limit N]
+                   [--email-file FILE | --email-stdin]
+                   [--cwd DIR] [--timeout SECONDS] [--permission reject|allow-once|allow-always]
+                   [--auth-method ID] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
+  deliver-email    (--email-file FILE | --email-stdin) [--app A] [--version V] [--operation OP]
+                   [--door MODE] [--no-fallback]
+                   [--chat-id ID] [--cwd DIR] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
+  style-brief      --model SLUG [--style MODE]
+  acp-probe        --app A --version V [--cwd DIR] [--try-session]
+  grok-bot-bridge  serve|status|stop [--ipc-path PATH] [--idle-timeout SECONDS]
+  grok-bot-probe   [--ipc-path PATH] [--live]
+  quota-resume     list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
+                   [--no-probe] [--log FILE]
 
-An acp door runs the ACP session itself. A cli door prints its command
+Doors run in the profile's performance-priority order (for grok-bot: ipc -> gateway -> cli).
+Pass --door KIND to force one transport, or --no-fallback to disable automatic fallback.
+Fallback only triggers on Outcome.unavailable and never after delivery=unknown.
+An ipc, gateway, or acp door runs directly. A standalone cli door prints its command
 unless --run is set. --dry-run prints what would run and sends nothing.
 --email-file / --email-stdin accepts an RFC-5322 or JSON email envelope and
 prepends an explicit email-format disclosure block before the body.
@@ -67,7 +75,16 @@ struct Args
     string style;
     string logPath;
     string emailFile;
+    string promptFile;
+    string door = "auto";
+    string ipcPath;
+    string afterEntryId;
+    int limit = 40;
+    long idleTimeoutSeconds = 0;
     bool emailStdin;
+    bool noFallback;
+    bool waitReply;
+    bool live;
     long timeoutSeconds = 1800;
     bool worstCase;
     bool iUnderstand;
@@ -103,6 +120,10 @@ int run(string[] argv, string defaultProfiles)
         return 0;
     case "acp-probe":
         return acpProbe(args);
+    case "grok-bot-bridge":
+        return grokBotBridge(args);
+    case "grok-bot-probe":
+        return grokBotProbe(args);
     case "quota-resume":
         import agentbus.quotarun : quotaResume;
         return quotaResume(args);
@@ -110,6 +131,16 @@ int run(string[] argv, string defaultProfiles)
         return deliverEmail(args);
     default:
         break;
+    }
+    if (args.promptFile.length && !args.text.length)
+    {
+        try
+            args.text = readText(args.promptFile);
+        catch (Exception exc)
+        {
+            stderr.writeln("Could not read --prompt-file: " ~ exc.msg);
+            return 1;
+        }
     }
     if (args.command == "submit" && (args.emailFile.length || args.emailStdin))
     {
@@ -121,15 +152,15 @@ int run(string[] argv, string defaultProfiles)
         }
         applyEmailDisclosure(args, env);
     }
-    Door door;
-    if (!resolveDoor(args.profiles, args.app, args.versionText, args.operation, door, error))
+    Door[] doors;
+    if (!resolveDoors(args.profiles, args.app, args.versionText, args.operation, doors, error, args.door))
     {
         stderr.writeln(error);
         return 1;
     }
     if (args.command == "resolve")
     {
-        printDoor(args, door);
+        printDoor(args, doors[0]);
         return 0;
     }
     if (args.command != "submit")
@@ -137,19 +168,19 @@ int run(string[] argv, string defaultProfiles)
         stderr.writeln("Unknown command " ~ args.command);
         return 1;
     }
-    return submit(args, door);
+    return submitDoors(args, doors);
 }
 
-/// Resolves the door for one operation. Shared with quota-resume.
-bool resolveDoor(string profilesDir, string app, string versionText, string operation, out Door door,
-    out string error)
+/// Resolves all candidate doors for one operation in priority order.
+bool resolveDoors(string profilesDir, string app, string versionText, string operation,
+    out Door[] doors, out string error, string requestedDoor = "auto")
 {
     try
     {
         bool inherited;
         auto profiles = loadApp(profilesDir, app);
         auto profile = resolveProfile(profiles, versionText, inherited);
-        door = selectDoor(profile, operation, inherited);
+        doors = selectDoors(profile, operation, inherited, requestedDoor);
         return true;
     }
     catch (VersionError exc)
@@ -157,6 +188,17 @@ bool resolveDoor(string profilesDir, string app, string versionText, string oper
     catch (DoorError exc)
         error = exc.msg;
     return false;
+}
+
+/// Resolves the primary door for one operation. Shared with quota-resume.
+bool resolveDoor(string profilesDir, string app, string versionText, string operation, out Door door,
+    out string error, string requestedDoor = "auto")
+{
+    Door[] doors;
+    if (!resolveDoors(profilesDir, app, versionText, operation, doors, error, requestedDoor))
+        return false;
+    door = doors[0];
+    return true;
 }
 
 DoorRequest requestFrom(Args args)
@@ -170,6 +212,11 @@ DoorRequest requestFrom(Args args)
     request.authMethod = args.authMethod;
     request.clientVersion = catalogVersion;
     request.model = args.model;
+    request.ipcPath = args.ipcPath;
+    request.waitReply = args.waitReply;
+    request.afterEntryId = args.afterEntryId;
+    request.limit = args.limit;
+    request.threadRootId = args.afterEntryId.length ? args.afterEntryId : args.entry;
     if (args.text.length && args.style != "none" && (args.model.length || args.style.length))
     {
         import agentbus.style : composePrompt, loadCatalog, resolveStyle;
@@ -302,14 +349,75 @@ private int deliverEmail(Args args)
             return 1;
         }
     }
-    Door door;
-    if (!resolveDoor(args.profiles, args.app, args.versionText, args.operation, door, error))
+    Door[] doors;
+    if (!resolveDoors(args.profiles, args.app, args.versionText, args.operation, doors, error, args.door))
     {
         stderr.writeln(error);
         return 1;
     }
     applyEmailDisclosure(args, env);
-    return submit(args, door);
+    return submitDoors(args, doors);
+}
+
+private int submitDoors(Args args, Door[] doors)
+{
+    auto primary = doors[0];
+    if (doors.length == 1 && (primary.kind == "mcp" || primary.kind == "hack"
+        || primary.kind == "worst_case" || primary.kind == "cli" || primary.kind == "acp"))
+        return submit(args, primary);
+
+    printStyle(args);
+    if (primary.inherited)
+        writeln(repairChecklist(args.app, args.versionText, primary.profileVersion, args.operation));
+
+    string[] kinds;
+    foreach (d; doors)
+        kinds ~= d.kind;
+    writeln("layer=harness-commander");
+    writeln("doors=" ~ kinds.join(","));
+    writeln("primary=" ~ primary.kind);
+    if (doors.length > 1)
+    {
+        string[] fallbacks;
+        foreach (d; doors[1 .. $])
+            fallbacks ~= d.kind;
+        writeln("fallback=" ~ (args.noFallback ? "disabled" : fallbacks.join(",")));
+    }
+
+    if (args.dryRun)
+    {
+        writeln("dry-run=true");
+        foreach (d; doors)
+            if (d.kind == "cli")
+            {
+                auto req = requestFrom(args);
+                string missing;
+                auto argv = fillArgv(d.argv, req, missing, d.modelArgs);
+                writeln("cli=" ~ argv.join(" "));
+            }
+        return 0;
+    }
+
+    auto request = requestFrom(args);
+    auto result = runDoors(doors, request, !args.noFallback, args.runCliDoor);
+    if (result.doorKind == "cli" && !args.runCliDoor && result.outcome == Outcome.unavailable)
+    {
+        // All faster doors unavailable and --run was not passed: print the CLI fallback command cleanly.
+        foreach (d; doors)
+            if (d.kind == "cli")
+            {
+                string missing;
+                auto argv = fillArgv(d.argv, request, missing, d.modelArgs);
+                writeln("cli=" ~ argv.join(" "));
+                if (missing.length)
+                    writeln("missing=" ~ missing);
+                break;
+            }
+        printResult(result);
+        return 1;
+    }
+    printResult(result);
+    return result.exitCode;
 }
 
 private int submit(Args args, Door door)
@@ -409,6 +517,16 @@ private int submit(Args args, Door door)
 void printResult(DoorResult result)
 {
     writeln("outcome=" ~ cast(string) result.outcome);
+    if (result.doorKind.length)
+        writeln("door=" ~ result.doorKind);
+    if (result.delivery.length)
+        writeln("delivery=" ~ result.delivery);
+    if (result.messageId.length)
+        writeln("message_id=" ~ result.messageId);
+    if (result.latencyMs > 0 || result.doorKind.length)
+        writeln("latency_ms=" ~ to!string(result.latencyMs));
+    if (result.tried.length)
+        writeln("tried=" ~ result.tried.join(" -> "));
     if (result.sessionId.length)
         writeln("session=" ~ result.sessionId);
     if (result.model.length)
@@ -424,6 +542,150 @@ void printResult(DoorResult result)
     }
     if (result.outcome == Outcome.auth)
         stderr.writeln("The harness needs a login. agent-bus does not log in for you.");
+}
+
+/// Manages the warm local IPC bridge for Grok Bot (`serve|status|stop`).
+private int grokBotBridge(Args args)
+{
+    import std.json : JSONOptions, JSONType, parseJSON;
+    import agentbus.grokbot_gateway : GrokBotClient;
+    import agentbus.grokbot_ipc : defaultGrokBotIpcPath, ipcCall, serveBridge;
+
+    auto ipcPath = args.ipcPath.length ? args.ipcPath : defaultGrokBotIpcPath("agent-bus-grok-bot");
+    switch (args.subcommand)
+    {
+    case "serve":
+        auto client = new GrokBotClient();
+        scope (exit)
+            client.close();
+        writeln("ipc_path=" ~ ipcPath);
+        writeln("status=listening");
+        stderr.flush();
+        import std.stdio : stdout;
+        stdout.flush();
+        return serveBridge(ipcPath, client, args.idleTimeoutSeconds);
+
+    case "status":
+        writeln("ipc_path=" ~ ipcPath);
+        auto ping = ipcCall(ipcPath, "ping", parseJSON(`{}`), 200);
+        if (!ping.ok)
+        {
+            writeln("running=false");
+            writeln("reason=" ~ ping.message);
+            return 1;
+        }
+        writeln("running=true");
+        writeln("ping_ms=" ~ to!string(ping.latencyMs));
+        auto st = ipcCall(ipcPath, "status", parseJSON(`{}`), 1000);
+        if (st.ok)
+            writeln(st.result.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        return 0;
+
+    case "stop":
+        writeln("ipc_path=" ~ ipcPath);
+        auto stopped = ipcCall(ipcPath, "shutdown", parseJSON(`{}`), 500);
+        if (!stopped.ok)
+        {
+            writeln("stopped=false");
+            writeln("reason=" ~ stopped.message);
+            return 1;
+        }
+        writeln("stopped=true");
+        return 0;
+
+    default:
+        stderr.writeln("grok-bot-bridge needs serve, status, or stop.");
+        return 1;
+    }
+}
+
+/// Read-only diagnostic probe for Grok Bot doors (`ipc`, `gateway`, `cli`).
+/// Never prints tokens or secrets.
+private int grokBotProbe(Args args)
+{
+    import std.json : JSONType, parseJSON;
+    import std.process : Config, execute;
+    import agentbus.grokbot_ipc : defaultGrokBotIpcPath, ipcCall;
+    import agentbus.grokbot_session : inspectGrokBotSession;
+
+    auto ipcPath = args.ipcPath.length ? args.ipcPath : defaultGrokBotIpcPath("agent-bus-grok-bot");
+    writeln("ipc_path=" ~ ipcPath);
+    auto ping = ipcCall(ipcPath, "ping", parseJSON(`{}`), 150);
+    writeln("ipc_running=" ~ (ping.ok ? "true" : "false"));
+    if (ping.ok)
+        writeln("ipc_ping_ms=" ~ to!string(ping.latencyMs));
+
+    auto info = inspectGrokBotSession();
+    writeln("desktop_present=" ~ (info.desktop.present ? "true" : "false"));
+    if (info.desktop.appVersion.length)
+        writeln("desktop_version=" ~ info.desktop.appVersion);
+    writeln("desktop_signed_in=" ~ (info.desktop.signedIn ? "true" : "false"));
+    writeln("descriptor_present=" ~ (info.descriptorPresent ? "true" : "false"));
+    writeln("descriptor_usable=" ~ (info.descriptorUsable ? "true" : "false"));
+    if (info.descriptorVersion > 0)
+        writeln("descriptor_version=" ~ to!string(info.descriptorVersion));
+    if (info.gatewayHost.length)
+        writeln("gateway_host=" ~ info.gatewayHost);
+    writeln("has_app_credentials=" ~ (info.hasAppCredentials ? "true" : "false"));
+    if (info.errorCode.length)
+        writeln("descriptor_error=" ~ info.errorCode ~ " " ~ info.errorMessage);
+
+    bool gbotFound;
+    try
+    {
+        auto r = execute(["gbot", "--version"], null, Config.suppressConsole);
+        gbotFound = r.status == 0;
+    }
+    catch (Exception)
+        gbotFound = false;
+    writeln("cli_gbot_available=" ~ (gbotFound ? "true" : "false"));
+
+    if (!args.live)
+        return 0;
+
+    Door[] doors;
+    string error;
+    auto ver = info.desktop.appVersion.length ? info.desktop.appVersion : "1.15.1";
+    if (!resolveDoors(args.profiles, "grok-bot", ver, "list-bots", doors, error, args.door))
+    {
+        stderr.writeln(error);
+        return 1;
+    }
+    DoorRequest req;
+    req.ipcPath = ipcPath;
+    auto result = runDoors(doors, req, !args.noFallback, true);
+    writeln("live_outcome=" ~ cast(string) result.outcome);
+    writeln("live_door=" ~ result.doorKind);
+    writeln("live_latency_ms=" ~ to!string(result.latencyMs));
+    if (result.tried.length)
+        writeln("live_tried=" ~ result.tried.join(" -> "));
+    if (result.outcome == Outcome.ok)
+    {
+        try
+        {
+            auto parsed = parseJSON(result.text);
+            if (parsed.type == JSONType.object && "agents" in parsed && parsed["agents"].type == JSONType.array)
+            {
+                writeln("bot_count=" ~ to!string(parsed["agents"].array.length));
+                string[] names;
+                foreach (a; parsed["agents"].array)
+                {
+                    if (a.type == JSONType.object && "name" in a && a["name"].type == JSONType.string)
+                        names ~= a["name"].str ~ (
+                            ("isGroup" in a && a["isGroup"].type == JSONType.true_) ? " [group]" : "");
+                }
+                if (names.length)
+                    writeln("bots=" ~ names.join(", "));
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return 0;
+    }
+    if (result.message.length)
+        stderr.writeln(result.message);
+    return 1;
 }
 
 /// Starts the profile's ACP agent, sends initialize, and reports what it
@@ -513,6 +775,10 @@ private void printDoor(Args args, Door door)
     writeln("profile=" ~ door.profileVersion);
     writeln("inherited=" ~ (door.inherited ? "true" : "false"));
     writeln("detail=" ~ door.detail);
+    if (door.ipcEndpoint.length && door.kind == "ipc")
+        writeln("ipc_endpoint=" ~ door.ipcEndpoint);
+    if (door.availableDoors.length > 1)
+        writeln("doors=" ~ door.availableDoors.join(","));
     if (door.launch.length)
         writeln("launch=" ~ door.launch.join(" "));
     if (door.warning.length)
@@ -541,7 +807,8 @@ bool parseArgs(string[] argv, ref Args args, out string error)
     }
     args.command = argv[index];
     index++;
-    if (args.command == "quota-resume" && index < argv.length && !argv[index].startsWith("--"))
+    if ((args.command == "quota-resume" || args.command == "grok-bot-bridge")
+        && index < argv.length && !argv[index].startsWith("--"))
     {
         args.subcommand = argv[index];
         index++;
@@ -566,6 +833,15 @@ bool parseArgs(string[] argv, ref Args args, out string error)
             && require(args.operation, "--operation", error);
     case "acp-probe":
         return require(args.app, "--app", error) && require(args.versionText, "--version", error);
+    case "grok-bot-probe":
+        return true;
+    case "grok-bot-bridge":
+        if (args.subcommand != "serve" && args.subcommand != "status" && args.subcommand != "stop")
+        {
+            error = "grok-bot-bridge needs serve, status, or stop.";
+            return false;
+        }
+        return true;
     case "style-brief":
         return require(args.model, "--model", error);
     case "deliver-email":
@@ -619,6 +895,18 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         return true;
     case "--email-stdin":
         args.emailStdin = true;
+        index++;
+        return true;
+    case "--no-fallback":
+        args.noFallback = true;
+        index++;
+        return true;
+    case "--wait-reply":
+        args.waitReply = true;
+        index++;
+        return true;
+    case "--live":
+        args.live = true;
         index++;
         return true;
     default:
@@ -709,6 +997,52 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
     case "--email-file":
         args.emailFile = value;
         break;
+    case "--prompt-file":
+        args.promptFile = value;
+        break;
+    case "--door":
+        if (value != "auto" && value != "mcp" && value != "ipc" && value != "acp"
+            && value != "gateway" && value != "cli" && value != "hack" && value != "worst_case")
+        {
+            error = "--door must be auto, mcp, ipc, acp, gateway, cli, hack, or worst_case.";
+            return false;
+        }
+        args.door = value;
+        break;
+    case "--ipc-path":
+        args.ipcPath = value;
+        break;
+    case "--after":
+        args.afterEntryId = value;
+        break;
+    case "--limit":
+        try
+            args.limit = to!int(value);
+        catch (Exception)
+        {
+            error = "--limit takes a positive integer.";
+            return false;
+        }
+        if (args.limit <= 0)
+        {
+            error = "--limit takes a positive integer.";
+            return false;
+        }
+        break;
+    case "--idle-timeout":
+        try
+            args.idleTimeoutSeconds = to!long(value);
+        catch (Exception)
+        {
+            error = "--idle-timeout takes seconds.";
+            return false;
+        }
+        if (args.idleTimeoutSeconds < 0)
+        {
+            error = "--idle-timeout takes non-negative seconds.";
+            return false;
+        }
+        break;
     default:
         error = "Unknown argument " ~ flag;
         return false;
@@ -784,4 +1118,13 @@ unittest
     assert(mailStdin.emailStdin);
     Args badMail;
     assert(!parseArgs(["agent-bus", "deliver-email", "--dry-run"], badMail, error));
+
+    Args gbBridge;
+    assert(parseArgs(["agent-bus", "grok-bot-bridge", "serve", "--idle-timeout", "60"], gbBridge, error), error);
+    assert(gbBridge.subcommand == "serve" && gbBridge.idleTimeoutSeconds == 60);
+    Args gbProbe;
+    assert(parseArgs(["agent-bus", "grok-bot-probe", "--live", "--door", "gateway", "--no-fallback"], gbProbe, error), error);
+    assert(gbProbe.live && gbProbe.door == "gateway" && gbProbe.noFallback);
+    Args badDoor;
+    assert(!parseArgs(["agent-bus", "grok-bot-probe", "--door", "invalid"], badDoor, error));
 }

@@ -14,9 +14,9 @@ import std.format : format;
 import std.stdio : File, stderr, stdout, writeln;
 import std.string : join;
 
-import agentbus.cli : Args, catalogVersion, printResult, requestFrom, resolveDoor;
+import agentbus.cli : Args, catalogVersion, printResult, requestFrom, resolveDoors;
 import agentbus.doors : Door;
-import agentbus.execute : DoorRequest, DoorResult, Outcome, fillArgv, runAcp, runCli;
+import agentbus.execute : DoorRequest, DoorResult, Outcome, fillArgv, runAcp, runCli, runDoors;
 import agentbus.quotareset;
 import agentbus.quotaresume;
 
@@ -231,16 +231,17 @@ int quotaResume(Args args)
     foreach (item; due)
     {
         auto entry = item.entry;
-        Door door;
+        Door[] doors;
         string error;
         DoorResult result;
         auto request = requestFor(entry, item.model);
-        if (!resolveDoor(args.profiles, entry.app, entry.versionText, entry.operation, door, error))
+        if (!resolveDoors(args.profiles, entry.app, entry.versionText, entry.operation, doors, error))
         {
             result.message = error;
         }
         else
         {
+            auto door = doors[0];
             // A new session opened by an earlier try is reused, so a retry does not
             // leave one empty chat per attempt.
             auto earlier = stateFor(all, entry);
@@ -254,12 +255,10 @@ int quotaResume(Args args)
             }
             writeln(format("run id=%s door=%s model=%s %s", entry.id, door.kind,
                 request.model.length ? request.model : "(default)", describe(door, request)));
-            if (door.kind == "acp")
-                result = runAcp(door, request);
-            else if (door.kind == "cli")
-                result = runCli(door, request);
+            if (door.kind == "acp" || door.kind == "cli" || door.kind == "ipc" || door.kind == "gateway")
+                result = runDoors(doors, request, true, true);
             else
-                result.message = "quota-resume drives acp and cli doors only. Operation " ~ entry.operation
+                result.message = "quota-resume drives ipc, gateway, acp, and cli doors only. Operation " ~ entry.operation
                     ~ " resolved to a " ~ door.kind ~ " door.";
         }
         if (args.dryRun)

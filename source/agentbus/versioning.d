@@ -24,10 +24,14 @@ struct Profile
 {
     string versionText;
     string[string] mcp;
+    string[string] ipc;
+    string[string] gateway;
     string[][string] cli;
     string[string] hack;
     string[string] worstCase;
     string[string] acp;
+    string[][string] priority;
+    string ipcEndpoint;
     string[] acpLaunch;
     string acpAuthMethod;
     /// `model_args`: inserted after the command on a cli door when --model is set.
