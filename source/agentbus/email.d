@@ -13,6 +13,9 @@ struct EmailEnvelope
     string messageId;
     string inReplyTo;
     string conversationId;
+    string sourceConversationId;
+    string topicId;
+    string referencedTopics;
     string harness;
     string chatId;
     string deeplink;
@@ -140,6 +143,9 @@ private EmailEnvelope parseJsonEnvelope(string raw) @safe
     env.messageId = jsonStr(j, "message_id");
     env.inReplyTo = jsonStr(j, "in_reply_to");
     env.conversationId = jsonStr(j, "conversation_id");
+    env.sourceConversationId = jsonStr(j, "source_conversation_id");
+    env.topicId = jsonStr(j, "topic_id");
+    env.referencedTopics = jsonStr(j, "referenced_topics");
     env.harness = jsonStr(j, "harness");
     env.chatId = jsonStr(j, "chat_id");
     env.deeplink = jsonStr(j, "deeplink");
@@ -201,6 +207,9 @@ private EmailEnvelope parseRfc5322Envelope(string raw) @safe
     env.messageId = headers.get("message-id", "");
     env.inReplyTo = headers.get("in-reply-to", "");
     env.conversationId = headers.get("x-gent-mail-conversation", "");
+    env.sourceConversationId = headers.get("x-gent-mail-source-conversation", "");
+    env.topicId = headers.get("x-gent-mail-topic", "");
+    env.referencedTopics = headers.get("x-gent-mail-referenced-topics", "");
     env.harness = headers.get("x-gent-mail-harness", "");
     env.chatId = headers.get("x-gent-mail-chat-id", "");
     env.deeplink = headers.get("x-gent-mail-deeplink", "");
@@ -244,6 +253,12 @@ string formatEmailDisclosurePrompt(const ref EmailEnvelope env) @safe
         outText ~= "In-Reply-To: " ~ env.inReplyTo ~ "\n";
     if (env.conversationId.length)
         outText ~= "Conversation-ID: " ~ env.conversationId ~ "\n";
+    if (env.sourceConversationId.length)
+        outText ~= "Source-Conversation: " ~ env.sourceConversationId ~ "\n";
+    if (env.topicId.length)
+        outText ~= "Topic-ID: " ~ env.topicId ~ "\n";
+    if (env.referencedTopics.length)
+        outText ~= "Referenced-Topics: " ~ env.referencedTopics ~ "\n";
     if (env.deeplink.length)
         outText ~= "Deeplink: " ~ env.deeplink ~ "\n";
     if (env.reportUrl.length)

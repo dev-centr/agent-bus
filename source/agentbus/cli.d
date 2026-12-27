@@ -36,6 +36,8 @@ Commands:
   grok-bot-probe   [--ipc-path PATH] [--live]
   deps             check|install-cmd|install [grok-bot-cli] [--offline] [--offline-bundle FILE]
                    [--dry-run] [--force] [--json]
+  channels         list|profiles|brief|register|unregister|enable|disable|test|send [flags]
+  harnesses        [--json]
   quota-resume     list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
                    [--no-probe] [--log FILE]
 
@@ -50,6 +52,7 @@ prepends an explicit email-format disclosure block before the body.
 model_args on a cli door) and puts the per-model prose brief from the
 agent-rules catalog ahead of --text. --style picks another prose mode;
 --style none sends the text as given.
+--channel ID prepends the static channel communication-norm brief ahead of --text.
 quota-resume waits for each entry's own next check: a reset time the
 harness reports (a usage probe or the quota answer), else the provider
 table's smallest window, else 24 hours. --log appends output to FILE.";
@@ -83,6 +86,21 @@ struct Args
     string afterEntryId;
     string depName;
     string offlineBundle;
+    string channel;
+    string channelsFile;
+    string channelName;
+    string channelProfile;
+    string channelTransport;
+    string channelCommand;
+    string channelEndpoint;
+    string channelNotes;
+    string channelEnabled;
+    string topicId;
+    string subject;
+    string bodyText;
+    string urgency;
+    string layersFile;
+    bool withSchema;
     int limit = 40;
     long idleTimeoutSeconds = 0;
     bool emailStdin;
@@ -133,6 +151,10 @@ int run(string[] argv, string defaultProfiles)
         return grokBotProbe(args);
     case "deps":
         return depsCommand(args);
+    case "channels":
+        return channelsCommand(args);
+    case "harnesses":
+        return harnessesCommand(args);
     case "quota-resume":
         import agentbus.quotarun : quotaResume;
         return quotaResume(args);
@@ -232,6 +254,15 @@ DoorRequest requestFrom(Args args)
 
         auto choice = resolveStyle(loadCatalog(), args.model, args.style);
         request.text = composePrompt(choice.brief, args.text);
+    }
+    if (request.text.length && args.channel.length)
+    {
+        import agentbus.channels : ChannelProfile, findChannelProfile, formatChannelBrief, loadChannelCatalog;
+
+        auto chCat = loadChannelCatalog();
+        ChannelProfile chProf;
+        if (findChannelProfile(chCat, args.channel, chProf))
+            request.text = formatChannelBrief(chProf, false) ~ "\n\n" ~ request.text;
     }
     return request;
 }
@@ -777,6 +808,236 @@ private int depsCommand(Args args)
     }
 }
 
+/// Manages registered communication mediums/channels and static norm profiles.
+private int channelsCommand(Args args)
+{
+    import std.json : JSONOptions, JSONValue;
+    import std.string : toLower;
+    import agentbus.channels : ChannelProfile, channelProfileToJson, findChannelProfile,
+        findRegisteredChannel, formatChannelBrief, loadChannelCatalog, loadRegisteredChannels,
+        RegisteredChannel, registeredChannelToJson, removeRegisteredChannel, saveRegisteredChannels,
+        sendToChannel, testChannel, upsertRegisteredChannel;
+
+    auto cat = loadChannelCatalog();
+    auto list = loadRegisteredChannels(args.channelsFile);
+
+    switch (args.subcommand)
+    {
+    case "list":
+        if (args.jsonOut)
+        {
+            JSONValue root = JSONValue.emptyObject;
+            root["source"] = args.channelsFile.length ? args.channelsFile : "default";
+            JSONValue[] arr;
+            foreach (c; list)
+                arr ~= registeredChannelToJson(c);
+            root["channels"] = JSONValue(arr);
+            writeln(root.toPrettyString(JSONOptions.doNotEscapeSlashes));
+            return 0;
+        }
+        foreach (c; list)
+            writeln(c.id ~ "  [" ~ (c.enabled ? "enabled" : "disabled") ~ "]  " ~ c.name
+                ~ "  (" ~ c.transport ~ ", profile=" ~ c.profileId ~ ")");
+        return 0;
+
+    case "profiles":
+        if (args.channel.length)
+        {
+            ChannelProfile p;
+            if (!findChannelProfile(cat, args.channel, p))
+            {
+                stderr.writeln("Unknown channel profile '" ~ args.channel ~ "'.");
+                return 1;
+            }
+            if (args.jsonOut)
+                writeln(channelProfileToJson(p).toPrettyString(JSONOptions.doNotEscapeSlashes));
+            else
+                writeln(formatChannelBrief(p, args.withSchema));
+            return 0;
+        }
+        if (args.jsonOut)
+        {
+            JSONValue root = JSONValue.emptyObject;
+            root["source"] = cat.source;
+            JSONValue[] arr;
+            foreach (p; cat.profiles)
+                arr ~= channelProfileToJson(p);
+            root["profiles"] = JSONValue(arr);
+            writeln(root.toPrettyString(JSONOptions.doNotEscapeSlashes));
+            return 0;
+        }
+        writeln("source=" ~ cat.source);
+        foreach (p; cat.profiles)
+            writeln(p.id ~ "  (" ~ p.medium ~ ", " ~ p.urgency ~ ", target=" ~ to!string(p.maxTargetChars) ~ " chars)  " ~ p.displayName);
+        return 0;
+
+    case "brief":
+        if (!args.channel.length)
+        {
+            stderr.writeln("channels brief needs --channel ID.");
+            return 1;
+        }
+        ChannelProfile p;
+        if (!findChannelProfile(cat, args.channel, p))
+        {
+            RegisteredChannel reg;
+            if (!findRegisteredChannel(list, args.channel, reg) || !findChannelProfile(cat, reg.profileId, p))
+            {
+                stderr.writeln("Unknown channel or profile '" ~ args.channel ~ "'.");
+                return 1;
+            }
+        }
+        writeln(formatChannelBrief(p, args.withSchema));
+        return 0;
+
+    case "register":
+        if (!args.channel.length)
+        {
+            stderr.writeln("channels register needs --id ID.");
+            return 1;
+        }
+        RegisteredChannel next;
+        next.id = args.channel;
+        next.name = args.channelName.length ? args.channelName : args.channel;
+        next.profileId = args.channelProfile.length ? args.channelProfile : args.channel;
+        next.transport = args.channelTransport.length ? args.channelTransport : "cli";
+        next.command = args.channelCommand;
+        next.endpoint = args.channelEndpoint;
+        next.notes = args.channelNotes;
+        next.enabled = args.channelEnabled.length ? (args.channelEnabled.toLower != "false" && args.channelEnabled != "0") : true;
+        upsertRegisteredChannel(list, next);
+        saveRegisteredChannels(list, args.channelsFile);
+        writeln("registered=" ~ next.id);
+        return 0;
+
+    case "unregister":
+        if (!args.channel.length)
+        {
+            stderr.writeln("channels unregister needs --id ID.");
+            return 1;
+        }
+        if (!removeRegisteredChannel(list, args.channel))
+        {
+            stderr.writeln("Channel '" ~ args.channel ~ "' not found.");
+            return 1;
+        }
+        saveRegisteredChannels(list, args.channelsFile);
+        writeln("unregistered=" ~ args.channel);
+        return 0;
+
+    case "enable":
+    case "disable":
+        if (!args.channel.length)
+        {
+            stderr.writeln("channels " ~ args.subcommand ~ " needs --id ID.");
+            return 1;
+        }
+        RegisteredChannel ch;
+        if (!findRegisteredChannel(list, args.channel, ch))
+        {
+            stderr.writeln("Channel '" ~ args.channel ~ "' not found.");
+            return 1;
+        }
+        ch.enabled = (args.subcommand == "enable");
+        upsertRegisteredChannel(list, ch);
+        saveRegisteredChannels(list, args.channelsFile);
+        writeln(args.subcommand ~ "d=" ~ ch.id);
+        return 0;
+
+    case "test":
+        if (!args.channel.length)
+        {
+            stderr.writeln("channels test needs --id ID.");
+            return 1;
+        }
+        RegisteredChannel ch;
+        if (!findRegisteredChannel(list, args.channel, ch))
+        {
+            stderr.writeln("Channel '" ~ args.channel ~ "' not found.");
+            return 1;
+        }
+        auto res = testChannel(ch);
+        if (args.jsonOut)
+        {
+            JSONValue j = JSONValue.emptyObject;
+            j["ok"] = res.ok;
+            j["channelId"] = res.channelId;
+            j["transport"] = res.transport;
+            j["resolvedPath"] = res.resolvedPath;
+            j["detail"] = res.detail;
+            writeln(j.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        }
+        else
+        {
+            writeln("ok=" ~ (res.ok ? "true" : "false"));
+            writeln("detail=" ~ res.detail);
+        }
+        return res.ok ? 0 : 1;
+
+    case "send":
+        if (!args.channel.length)
+        {
+            stderr.writeln("channels send needs --channel ID.");
+            return 1;
+        }
+        RegisteredChannel ch;
+        if (!findRegisteredChannel(list, args.channel, ch))
+        {
+            stderr.writeln("Channel '" ~ args.channel ~ "' not registered.");
+            return 1;
+        }
+        auto text = args.bodyText.length ? args.bodyText : args.text;
+        auto res = sendToChannel(ch, args.app, args.chatId, args.topicId, args.subject,
+            text, args.urgency, args.layersFile, args.dryRun);
+        if (args.jsonOut)
+        {
+            JSONValue j = JSONValue.emptyObject;
+            j["ok"] = res.ok;
+            j["dryRun"] = res.dryRun;
+            j["channelId"] = res.channelId;
+            j["transport"] = res.transport;
+            j["detail"] = res.detail;
+            writeln(j.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        }
+        else
+        {
+            writeln("ok=" ~ (res.ok ? "true" : "false"));
+            writeln("detail=" ~ res.detail);
+        }
+        return res.ok ? 0 : 1;
+
+    default:
+        stderr.writeln("channels needs list, profiles, brief, register, unregister, enable, disable, test, or send.");
+        return 1;
+    }
+}
+
+/// Lists harness profile directories, versions, and priority doors as JSON or text.
+private int harnessesCommand(Args args)
+{
+    import std.json : JSONOptions, JSONType;
+    import agentbus.channels : listHarnessesJson;
+
+    auto root = listHarnessesJson(args.profiles);
+    if (args.jsonOut)
+    {
+        writeln(root.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        return 0;
+    }
+    if ("harnesses" in root && root["harnesses"].type == JSONType.array)
+    {
+        foreach (h; root["harnesses"].array)
+        {
+            string[] opNames;
+            if ("operations" in h && h["operations"].type == JSONType.array)
+                foreach (o; h["operations"].array)
+                    opNames ~= o["operation"].str;
+            writeln(h["app"].str ~ "  v" ~ h["latestVersion"].str ~ "  ops=" ~ opNames.join(", "));
+        }
+    }
+    return 0;
+}
+
 /// Starts the profile's ACP agent, sends initialize, and reports what it
 /// offers. With --try-session it also opens an empty session, which shows
 /// whether the login is good. It never sends a prompt.
@@ -896,7 +1157,8 @@ bool parseArgs(string[] argv, ref Args args, out string error)
     }
     args.command = argv[index];
     index++;
-    if ((args.command == "quota-resume" || args.command == "grok-bot-bridge" || args.command == "deps")
+    if ((args.command == "quota-resume" || args.command == "grok-bot-bridge"
+        || args.command == "deps" || args.command == "channels")
         && index < argv.length && !argv[index].startsWith("--"))
     {
         args.subcommand = argv[index];
@@ -942,6 +1204,18 @@ bool parseArgs(string[] argv, ref Args args, out string error)
             error = "deps needs check, install-cmd, or install.";
             return false;
         }
+        return true;
+    case "channels":
+        if (args.subcommand != "list" && args.subcommand != "profiles" && args.subcommand != "brief"
+            && args.subcommand != "register" && args.subcommand != "unregister"
+            && args.subcommand != "enable" && args.subcommand != "disable"
+            && args.subcommand != "test" && args.subcommand != "send")
+        {
+            error = "channels needs list, profiles, brief, register, unregister, enable, disable, test, or send.";
+            return false;
+        }
+        return true;
+    case "harnesses":
         return true;
     case "style-brief":
         return require(args.model, "--model", error);
@@ -1020,6 +1294,10 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         return true;
     case "--json":
         args.jsonOut = true;
+        index++;
+        return true;
+    case "--with-schema":
+        args.withSchema = true;
         index++;
         return true;
     default:
@@ -1130,6 +1408,55 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         break;
     case "--offline-bundle":
         args.offlineBundle = value;
+        break;
+    case "--channel":
+    case "--id":
+        args.channel = value;
+        break;
+    case "--channels-file":
+        args.channelsFile = value;
+        break;
+    case "--name":
+        args.channelName = value;
+        break;
+    case "--profile":
+        args.channelProfile = value;
+        break;
+    case "--transport":
+        args.channelTransport = value;
+        break;
+    case "--command":
+        args.channelCommand = value;
+        break;
+    case "--endpoint":
+        args.channelEndpoint = value;
+        break;
+    case "--notes":
+        args.channelNotes = value;
+        break;
+    case "--enabled":
+        args.channelEnabled = value;
+        break;
+    case "--harness":
+        args.app = value;
+        break;
+    case "--conversation":
+        args.chatId = value;
+        break;
+    case "--topic":
+        args.topicId = value;
+        break;
+    case "--subject":
+        args.subject = value;
+        break;
+    case "--body":
+        args.bodyText = value;
+        break;
+    case "--urgency":
+        args.urgency = value;
+        break;
+    case "--layers-file":
+        args.layersFile = value;
         break;
     case "--limit":
         try
@@ -1249,4 +1576,16 @@ unittest
     assert(depsCmd.subcommand == "install-cmd" && depsCmd.depName == "grok-bot-cli" && depsCmd.offline && depsCmd.jsonOut);
     Args depsBad;
     assert(!parseArgs(["agent-bus", "deps", "bogus"], depsBad, error));
+
+    Args chList;
+    assert(parseArgs(["agent-bus", "channels", "list", "--json"], chList, error), error);
+    assert(chList.subcommand == "list" && chList.jsonOut);
+    Args chBrief;
+    assert(parseArgs(["agent-bus", "channels", "brief", "--channel", "gent-mail", "--with-schema"], chBrief, error), error);
+    assert(chBrief.subcommand == "brief" && chBrief.channel == "gent-mail" && chBrief.withSchema);
+    Args chSend;
+    assert(parseArgs(["agent-bus", "channels", "send", "--channel", "urgent-messages", "--subject", "CI failed", "--dry-run"], chSend, error), error);
+    assert(chSend.subcommand == "send" && chSend.channel == "urgent-messages" && chSend.dryRun);
+    Args hList;
+    assert(parseArgs(["agent-bus", "harnesses", "--json"], hList, error), error);
 }

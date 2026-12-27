@@ -1,6 +1,14 @@
 = Changelog
 :toclevels: 3
 
+== 2026-12-27
+
+=== Channel registry & static communication-norm profiles (0.6.0)
+
+* Added `agentbus.channels` with static per-channel communication-norm profile loading from `catalogs/channel-profiles.kdl` (with embedded fallback), registered communication mediums persisted in `channels.json5`, health probes, and dry-run/live dispatch.
+* Added `channels list|profiles|brief|register|unregister|enable|disable|test|send`, `harnesses [--json]`, and `--channel <id>` support on `submit`.
+* Extended `agentbus.email` to parse and disclose `X-Gent-Mail-Source-Conversation`, `X-Gent-Mail-Topic`, and `X-Gent-Mail-Referenced-Topics` headers.
+
 == 2026-12-26
 
 === First-class Grok Bot doors (`ipc -> gateway -> cli`)
