@@ -26,7 +26,7 @@ An agent that tries that inherited profile and finds it needs a fix forks this p
 - Cursor desktop chats have no MCP tool and no CLI command that submits into an existing composer. `agent --resume <chatId>` continues a CLI session, which is a different store. The prompt URL always creates a new chat, and overlapping opens do not queue.
 - `cursor-agent acp` (CLI 2026.08.11, beside Cursor 3.33.23) reaches CLI sessions only, the same store as `agent --resume`. It does not reach desktop composers either.
 - ACP `session/cancel` is a notification inside one connection. A cancel sent from a new connection is best effort, and the agent does not confirm it.
-- Grok Bot has no external door. Its chats resume through Grok Bot routines, not through agent-bus.
+- Grok Bot desktop app has no external door. Its desktop chats resume through Grok Bot routines, not through agent-bus. The standalone Grok Build CLI (`grok 1.0.116`) has its own headless CLI doors recorded under `profiles/grok/1.0.116.json` (`start-headless`, `start-headless-readonly`, `start-headless-file-readonly`, `resume-session`).
 
 ## Worst case: write the harness state database
 

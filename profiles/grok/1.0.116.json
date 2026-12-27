@@ -1,0 +1,79 @@
+{
+  "app": "grok",
+  "version": "1.0.116",
+  "model_args": [
+    "--model",
+    "{model}"
+  ],
+  "notes": [
+    "Recorded against Grok Build CLI 1.0.116 (d45bc0d81417) [alpha] on Windows.",
+    "This covers the standalone `grok` Build CLI only; the Grok Bot desktop app has no external door.",
+    "Read-only operations use `--permission-mode plan` and never pass `--always-approve`.",
+    "Prefer `--prompt-file` for multi-line prompts so cmd/shell shims do not truncate at the first newline.",
+    "Authentication (`grok login`) is required before headless calls succeed; `grok models` confirms active auth and available model ids."
+  ],
+  "operations": {
+    "start-headless": {
+      "mcp": null,
+      "cli": [
+        "grok",
+        "--cwd",
+        "{workspace}",
+        "--output-format",
+        "json",
+        "-p",
+        "{text}"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "start-headless-readonly": {
+      "mcp": null,
+      "cli": [
+        "grok",
+        "--cwd",
+        "{workspace}",
+        "--permission-mode",
+        "plan",
+        "--output-format",
+        "json",
+        "-p",
+        "{text}"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "start-headless-file-readonly": {
+      "mcp": null,
+      "cli": [
+        "grok",
+        "--cwd",
+        "{workspace}",
+        "--permission-mode",
+        "plan",
+        "--output-format",
+        "json",
+        "--prompt-file",
+        "{promptFile}"
+      ],
+      "hack": null,
+      "worst_case": null
+    },
+    "resume-session": {
+      "mcp": null,
+      "cli": [
+        "grok",
+        "--cwd",
+        "{workspace}",
+        "--resume",
+        "{chatId}",
+        "--output-format",
+        "json",
+        "-p",
+        "{text}"
+      ],
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}
