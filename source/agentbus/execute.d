@@ -156,6 +156,13 @@ DoorResult runCli(Door door, DoorRequest request)
         result.doorKind = "cli";
         result.outcome = Outcome.unavailable;
         result.message = "Could not start " ~ (argv.length ? argv[0] : "?") ~ ": " ~ exc.msg;
+        if (argv.length && argv[0] == "gbot")
+        {
+            import agentbus.deps : OptionalDep, conciseInstallHint, detectDepEnvironment, lookupOptionalDep;
+            OptionalDep dep;
+            if (lookupOptionalDep("grok-bot-cli", dep))
+                result.message ~= " Install hint: " ~ conciseInstallHint(dep, detectDepEnvironment(dep));
+        }
     }
     result.doorKind = "cli";
     return result;

@@ -19,6 +19,7 @@
 !/tools/**
 !/VERSION
 !/dub.sdl
+!/installer.kdl
 !/docs/
 !/docs/**
 !/schemas/

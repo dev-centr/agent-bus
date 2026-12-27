@@ -137,6 +137,23 @@ agent-bus --profiles profiles submit --app grok-bot --version 1.15.1 --operation
 agent-bus --profiles profiles submit --app grok-bot --version 1.15.1 --operation send-prompt --chat-id General --text "Ping" --wait-reply
 ----
 
+=== Optional `grok-bot-cli` (`gbot`) fallback & offline installer
+
+`agent-bus` does not require `grok-bot-cli`. To inspect your environment, print the right install command (or the upstream repo link when the environment cannot be identified), or auto-install it:
+
+[source,shell]
+----
+agent-bus --profiles profiles deps check grok-bot-cli
+agent-bus --profiles profiles deps install-cmd grok-bot-cli
+agent-bus --profiles profiles deps install grok-bot-cli --dry-run
+agent-bus --profiles profiles deps install grok-bot-cli
+----
+
+Pass `--offline` (and optionally `--offline-bundle path/to/grok-bot-cli.tgz`) to install from a bundled tarball with zero network access.
+
+* *Windows installer (`installer.kdl` via Ibex):* Run `tools/stage-installer.ps1` (stages SHA-512-verified `vendor/grok-bot-cli.tgz` by default; pass `-Slim` to omit it). The installer presents an optional `"Grok Bot CLI fallback"` component (off by default; enable silently with `/WITH_GROK_BOT_CLI`).
+* *Install scripts:* `tools/install.ps1 -WithGrokBotCli` (Windows) and `tools/install.sh --with-grok-bot-cli` (macOS/Linux/FreeBSD).
+
 == Profiles
 
 Add `profiles/<app>/<version>.json` with `mcp`, `acp`, `cli`, `hack`, and `worst_case` for each operation. A profile with `acp` doors also sets `acp_launch`, and may set `acp_auth_method` when the agent asks for `authenticate` after its own CLI login. Read `removed-features.md` before adding a door.

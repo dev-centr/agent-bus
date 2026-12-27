@@ -1,0 +1,45 @@
+installer {
+    name "agent-bus"
+    version "0.5.1"
+    id "DevCentr.AgentBus"
+    publisher "DevCentr"
+    description "Doors for an agent to drive harnesses (including Grok Bot ipc, gateway, and optional cli fallback)"
+    plugin "nsis"
+    app-kind "cli"
+    exe "agent-bus.exe"
+    path-mode "shim"
+    shim-scope "user"
+    extras {
+        installDir "$LOCALAPPDATA\\Programs\\DevCentr\\agent-bus"
+        outFile "agent-bus-0.5.1-windows-x64-setup.exe"
+        startMenuName ""
+        productCode "{C74B1A92-4E63-4B18-9D21-7A6E5F3C0510}"
+        requestExecutionLevel "user"
+        upgradeCode "{8A93D204-2B7F-4D62-A1C8-3E5B4F1A0510}"
+    }
+    files {
+        file "agent-bus.exe"
+        file "sqlite3.dll"
+        file "profiles"
+        file "LICENSE"
+        file "README.md"
+    }
+    shims {
+        shim "agent-bus" target="agent-bus.exe"
+    }
+    components {
+        component "grok-bot-cli" {
+            title "Grok Bot CLI fallback (grok-bot-cli / gbot)"
+            description "Optional community CLI fallback for Grok Bot. Bundles an offline tarball when staged and auto-installs if Node.js 22.19+ is available."
+            default false
+            silent-flag "/WITH_GROK_BOT_CLI"
+            files-optional true
+            files {
+                file "vendor/grok-bot-cli.tgz"
+            }
+            post-install {
+                run "agent-bus.exe" args="deps install grok-bot-cli --offline-bundle \"{instdir}\\vendor\\grok-bot-cli.tgz\""
+            }
+        }
+    }
+}

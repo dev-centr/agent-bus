@@ -34,6 +34,8 @@ Commands:
   acp-probe        --app A --version V [--cwd DIR] [--try-session]
   grok-bot-bridge  serve|status|stop [--ipc-path PATH] [--idle-timeout SECONDS]
   grok-bot-probe   [--ipc-path PATH] [--live]
+  deps             check|install-cmd|install [grok-bot-cli] [--offline] [--offline-bundle FILE]
+                   [--dry-run] [--force] [--json]
   quota-resume     list|check|run [--registry FILE] [--state FILE] [--entry ID] [--dry-run] [--now ISO]
                    [--no-probe] [--log FILE]
 
@@ -79,12 +81,17 @@ struct Args
     string door = "auto";
     string ipcPath;
     string afterEntryId;
+    string depName;
+    string offlineBundle;
     int limit = 40;
     long idleTimeoutSeconds = 0;
     bool emailStdin;
     bool noFallback;
     bool waitReply;
     bool live;
+    bool offline;
+    bool force;
+    bool jsonOut;
     long timeoutSeconds = 1800;
     bool worstCase;
     bool iUnderstand;
@@ -124,6 +131,8 @@ int run(string[] argv, string defaultProfiles)
         return grokBotBridge(args);
     case "grok-bot-probe":
         return grokBotProbe(args);
+    case "deps":
+        return depsCommand(args);
     case "quota-resume":
         import agentbus.quotarun : quotaResume;
         return quotaResume(args);
@@ -639,6 +648,20 @@ private int grokBotProbe(Args args)
     catch (Exception)
         gbotFound = false;
     writeln("cli_gbot_available=" ~ (gbotFound ? "true" : "false"));
+    if (!gbotFound)
+    {
+        import agentbus.deps : OptionalDep, adviseInstall, detectDepEnvironment, lookupOptionalDep;
+        OptionalDep dep;
+        if (lookupOptionalDep("grok-bot-cli", dep))
+        {
+            auto env = detectDepEnvironment(dep, args.offlineBundle);
+            auto adv = adviseInstall(dep, env, args.offline);
+            writeln("cli_gbot_install=" ~ (adv.installCommand.length ? adv.installCommand : adv.repoUrl));
+            writeln("cli_gbot_repo=" ~ adv.repoUrl);
+            if (adv.offlineBundlePath.length)
+                writeln("cli_gbot_offline_bundle=" ~ adv.offlineBundlePath);
+        }
+    }
 
     if (!args.live)
         return 0;
@@ -686,6 +709,72 @@ private int grokBotProbe(Args args)
     if (result.message.length)
         stderr.writeln(result.message);
     return 1;
+}
+
+/// Checks, prints the install command for, or installs optional dependencies (`grok-bot-cli`).
+private int depsCommand(Args args)
+{
+    import std.json : JSONOptions;
+    import agentbus.deps : OptionalDep, adviseInstall, adviceToJson, detectDepEnvironment,
+        knownOptionalDepIds, lookupOptionalDep, runDepInstall;
+
+    OptionalDep dep;
+    if (!lookupOptionalDep(args.depName, dep))
+    {
+        stderr.writeln("Unknown optional dependency '" ~ args.depName ~ "'. Known: " ~ knownOptionalDepIds().join(", "));
+        return 1;
+    }
+    auto env = detectDepEnvironment(dep, args.offlineBundle);
+    auto adv = adviseInstall(dep, env, args.offline);
+
+    switch (args.subcommand)
+    {
+    case "check":
+        if (args.jsonOut)
+        {
+            writeln(adviceToJson(adv, env).toPrettyString(JSONOptions.doNotEscapeSlashes));
+            return 0;
+        }
+        writeln("dep=" ~ adv.depId);
+        writeln("status=" ~ adv.status);
+        writeln("env=" ~ adv.envSummary);
+        writeln("installed=" ~ (env.gbotInstalled ? "true" : "false"));
+        if (env.gbotVersion.length)
+            writeln("version=" ~ env.gbotVersion);
+        if (adv.packageManager.length)
+            writeln("package_manager=" ~ adv.packageManager);
+        if (adv.prereqCommand.length)
+            writeln("prereq=" ~ adv.prereqCommand);
+        writeln("install_cmd=" ~ adv.installCommand);
+        writeln("repo=" ~ adv.repoUrl);
+        if (adv.offlineBundlePath.length)
+            writeln("offline_bundle=" ~ adv.offlineBundlePath);
+        if (adv.note.length)
+            writeln("note=" ~ adv.note);
+        return 0;
+
+    case "install-cmd":
+        if (args.jsonOut)
+        {
+            writeln(adviceToJson(adv, env).toPrettyString(JSONOptions.doNotEscapeSlashes));
+            return 0;
+        }
+        writeln(adv.installCommand.length ? adv.installCommand : adv.repoUrl);
+        return 0;
+
+    case "install":
+        string outTxt, errTxt;
+        auto rc = runDepInstall(dep, env, args.offline, args.dryRun, args.force, outTxt, errTxt);
+        if (outTxt.length)
+            writeln(outTxt);
+        if (errTxt.length)
+            stderr.writeln(errTxt);
+        return rc;
+
+    default:
+        stderr.writeln("deps needs check, install-cmd, or install.");
+        return 1;
+    }
 }
 
 /// Starts the profile's ACP agent, sends initialize, and reports what it
@@ -807,11 +896,16 @@ bool parseArgs(string[] argv, ref Args args, out string error)
     }
     args.command = argv[index];
     index++;
-    if ((args.command == "quota-resume" || args.command == "grok-bot-bridge")
+    if ((args.command == "quota-resume" || args.command == "grok-bot-bridge" || args.command == "deps")
         && index < argv.length && !argv[index].startsWith("--"))
     {
         args.subcommand = argv[index];
         index++;
+        if (args.command == "deps" && index < argv.length && !argv[index].startsWith("--"))
+        {
+            args.depName = argv[index];
+            index++;
+        }
     }
     while (index < argv.length)
     {
@@ -839,6 +933,13 @@ bool parseArgs(string[] argv, ref Args args, out string error)
         if (args.subcommand != "serve" && args.subcommand != "status" && args.subcommand != "stop")
         {
             error = "grok-bot-bridge needs serve, status, or stop.";
+            return false;
+        }
+        return true;
+    case "deps":
+        if (args.subcommand != "check" && args.subcommand != "install-cmd" && args.subcommand != "install")
+        {
+            error = "deps needs check, install-cmd, or install.";
             return false;
         }
         return true;
@@ -907,6 +1008,18 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         return true;
     case "--live":
         args.live = true;
+        index++;
+        return true;
+    case "--offline":
+        args.offline = true;
+        index++;
+        return true;
+    case "--force":
+        args.force = true;
+        index++;
+        return true;
+    case "--json":
+        args.jsonOut = true;
         index++;
         return true;
     default:
@@ -1014,6 +1127,9 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
         break;
     case "--after":
         args.afterEntryId = value;
+        break;
+    case "--offline-bundle":
+        args.offlineBundle = value;
         break;
     case "--limit":
         try
@@ -1127,4 +1243,10 @@ unittest
     assert(gbProbe.live && gbProbe.door == "gateway" && gbProbe.noFallback);
     Args badDoor;
     assert(!parseArgs(["agent-bus", "grok-bot-probe", "--door", "invalid"], badDoor, error));
+
+    Args depsCmd;
+    assert(parseArgs(["agent-bus", "deps", "install-cmd", "grok-bot-cli", "--offline", "--json"], depsCmd, error), error);
+    assert(depsCmd.subcommand == "install-cmd" && depsCmd.depName == "grok-bot-cli" && depsCmd.offline && depsCmd.jsonOut);
+    Args depsBad;
+    assert(!parseArgs(["agent-bus", "deps", "bogus"], depsBad, error));
 }

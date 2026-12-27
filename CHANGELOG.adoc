@@ -11,6 +11,8 @@
 * Added `agentbus.grokbot_gateway` (persistent WinHTTP keep-alive client with `EnsureSandBox` refresh on `417 pod_hibernated`, `clientNonce` receipt lookup, delta cursor reads, and reply polling).
 * Added `agentbus.grokbot_ipc` (owner-only Windows Named Pipe / POSIX `0600` Unix socket bridge) plus `grok-bot-bridge serve|status|stop` and `grok-bot-probe [--live]` commands.
 * Added `profiles/grok-bot/1.15.1.json`, updated `email.d` routing (`grok-bot` distinct from `grok`), and enabled `quota-resume` execution for `grok-bot` entries with `operation: "send-prompt"` (legacy `operation: "none"` entries remain skipped).
+* Added `agentbus.deps` and `deps check|install-cmd|install` to detect the user's OS, Node.js version, package managers, and any bundled offline tarball, emitting the exact install command (or the upstream repo link when unidentified) and supporting optional auto-install (`--offline`, `--offline-bundle`, `--dry-run`, `--force`, `--json`).
+* Added `installer.kdl` (Ibex optional component `"grok-bot-cli"`, silent flag `/WITH_GROK_BOT_CLI`), `tools/stage-installer.ps1` (SHA-512-verified offline `vendor/grok-bot-cli.tgz` bundler with `-Slim` opt-out), `tools/install.ps1`, and `tools/install.sh`.
 
 == 2026-12-25
 
