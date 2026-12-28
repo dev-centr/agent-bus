@@ -11,14 +11,18 @@ module agentbus.antigravity_ipc;
 // `pkgpublish`, `quota-resume`, or `deliver-email`) can create and message
 // visible threads inside the Antigravity App via `agentapi`.
 
+import core.sync.mutex : Mutex;
+import core.thread : msecs, Thread;
 import core.time : MonoTime, seconds;
 import std.algorithm : canFind;
 import std.conv : to;
-import std.file : exists, mkdirRecurse, readText, write;
+import std.datetime : Clock;
+import std.file : exists, mkdirRecurse, readText, rename, write;
 import std.json : JSONOptions, JSONType, JSONValue, parseJSON;
 import std.path : buildPath, dirName;
-import std.process : Config, environment, execute;
+import std.process : Config, environment, execute, spawnProcess;
 import std.regex : matchFirst, regex;
+import std.stdio : File;
 import std.string : indexOf, splitLines, startsWith, strip, toLower;
 import std.uuid : randomUUID;
 
@@ -35,6 +39,329 @@ struct AgentApiExecResult
 }
 
 alias AgentApiRunner = AgentApiExecResult delegate(string[] argv);
+alias AppLauncher = bool delegate();
+
+struct QueuedAntigravityItem
+{
+    string id;
+    string method;
+    JSONValue params;
+    string enqueuedAt;
+    int attempts;
+    string lastError;
+}
+
+struct DrainSummary
+{
+    size_t attempted;
+    size_t delivered;
+    size_t remaining;
+    string[] errors;
+}
+
+private __gshared Mutex g_queueMutex;
+
+shared static this()
+{
+    g_queueMutex = new Mutex();
+}
+
+string defaultAntigravityQueuePath()
+{
+    auto fromEnv = environment.get("AGENT_BUS_ANTIGRAVITY_QUEUE", "").strip;
+    if (fromEnv.length)
+        return fromEnv;
+    version (Windows)
+    {
+        auto localApp = environment.get("LOCALAPPDATA", "").strip;
+        if (localApp.length)
+            return buildPath(localApp, "DevCentr", "AgentBus", "antigravity-queue.json");
+        auto up = environment.get("USERPROFILE", ".").strip;
+        return buildPath(up.length ? up : ".", "AppData", "Local", "DevCentr", "AgentBus", "antigravity-queue.json");
+    }
+    else
+    {
+        auto xdg = environment.get("XDG_STATE_HOME", "").strip;
+        if (xdg.length)
+            return buildPath(xdg, "agent-bus", "antigravity-queue.json");
+        auto home = environment.get("HOME", ".").strip;
+        return buildPath(home.length ? home : ".", ".local", "state", "agent-bus", "antigravity-queue.json");
+    }
+}
+
+private QueuedAntigravityItem[] loadAntigravityQueueUnlocked(string path)
+{
+    if (!exists(path))
+        return [];
+    try
+    {
+        auto root = parseJSON(readText(path));
+        if (root.type != JSONType.array)
+            return [];
+        QueuedAntigravityItem[] items;
+        foreach (el; root.array)
+        {
+            if (el.type != JSONType.object)
+                continue;
+            QueuedAntigravityItem it;
+            it.id = extractStringField(el, "id");
+            it.method = extractStringField(el, "method");
+            it.enqueuedAt = extractStringField(el, "enqueuedAt");
+            it.lastError = extractStringField(el, "lastError");
+            if (auto p = "params" in el)
+                it.params = *p;
+            else
+                it.params = parseJSON(`{}`);
+            if (auto a = "attempts" in el)
+            {
+                if (a.type == JSONType.integer)
+                    it.attempts = cast(int) a.integer;
+                else if (a.type == JSONType.uinteger)
+                    it.attempts = cast(int) a.uinteger;
+            }
+            if (it.id.length && it.method.length)
+                items ~= it;
+        }
+        return items;
+    }
+    catch (Exception)
+    {
+        return [];
+    }
+}
+
+private void saveAntigravityQueueUnlocked(QueuedAntigravityItem[] items, string path)
+{
+    auto parent = dirName(path);
+    if (parent.length && !exists(parent))
+        mkdirRecurse(parent);
+    JSONValue arr = JSONValue(JSONValue[].init);
+    foreach (it; items)
+    {
+        JSONValue o = JSONValue.emptyObject;
+        o["id"] = it.id;
+        o["method"] = it.method;
+        o["params"] = it.params;
+        o["enqueuedAt"] = it.enqueuedAt;
+        o["attempts"] = it.attempts;
+        if (it.lastError.length)
+            o["lastError"] = redactSecrets(it.lastError);
+        arr.array ~= o;
+    }
+    auto tmpPath = path ~ ".tmp." ~ randomUUID().toString()[0 .. 8];
+    write(tmpPath, arr.toPrettyString(JSONOptions.doNotEscapeSlashes) ~ "\n");
+    rename(tmpPath, path);
+}
+
+QueuedAntigravityItem[] loadAntigravityQueue(string queuePath = "")
+{
+    auto path = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+    synchronized (g_queueMutex)
+        return loadAntigravityQueueUnlocked(path);
+}
+
+void saveAntigravityQueue(QueuedAntigravityItem[] items, string queuePath = "")
+{
+    auto path = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+    synchronized (g_queueMutex)
+        saveAntigravityQueueUnlocked(items, path);
+}
+
+string enqueueAntigravityMessage(string method, JSONValue params, string queuePath = "")
+{
+    auto path = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+    QueuedAntigravityItem it;
+    it.id = randomUUID().toString();
+    it.method = method;
+    it.params = params;
+    it.enqueuedAt = Clock.currTime().toISOExtString();
+    it.attempts = 0;
+    synchronized (g_queueMutex)
+    {
+        auto items = loadAntigravityQueueUnlocked(path);
+        items ~= it;
+        saveAntigravityQueueUnlocked(items, path);
+    }
+    return it.id;
+}
+
+JSONValue queueItemToJson(const ref QueuedAntigravityItem it)
+{
+    JSONValue o = JSONValue.emptyObject;
+    o["id"] = it.id;
+    o["method"] = it.method;
+    o["params"] = it.params;
+    o["enqueuedAt"] = it.enqueuedAt;
+    o["attempts"] = it.attempts;
+    if (it.lastError.length)
+        o["lastError"] = redactSecrets(it.lastError);
+    return o;
+}
+
+JSONValue drainSummaryToJson(const ref DrainSummary s)
+{
+    JSONValue o = JSONValue.emptyObject;
+    o["attempted"] = cast(long) s.attempted;
+    o["delivered"] = cast(long) s.delivered;
+    o["remaining"] = cast(long) s.remaining;
+    JSONValue errs = JSONValue(JSONValue[].init);
+    foreach (e; s.errors)
+        errs.array ~= JSONValue(redactSecrets(e));
+    o["errors"] = errs;
+    return o;
+}
+
+string findAntigravityAppExe()
+{
+    auto fromEnv = environment.get("AGENT_BUS_ANTIGRAVITY_APP_EXE", "").strip;
+    if (fromEnv.length)
+        return fromEnv;
+
+    version (Windows)
+    {
+        auto localApp = environment.get("LOCALAPPDATA", "").strip;
+        if (localApp.length)
+        {
+            auto cand = buildPath(localApp, "Programs", "Antigravity", "Antigravity.exe");
+            if (exists(cand))
+                return cand;
+        }
+        return "";
+    }
+    else version (OSX)
+    {
+        if (exists("/Applications/Antigravity.app"))
+            return "/Applications/Antigravity.app";
+        return "";
+    }
+    else
+    {
+        return findOnPath("antigravity");
+    }
+}
+
+bool isAntigravityAppRunning()
+{
+    version (Windows)
+    {
+        try
+        {
+            auto r = execute(["tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/NH"], null, Config.suppressConsole);
+            return r.status == 0 && r.output.toLower.indexOf("antigravity.exe") >= 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        try
+        {
+            auto r = execute(["pgrep", "-f", "Antigravity"], null, Config.suppressConsole);
+            return r.status == 0 && r.output.strip.length > 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+}
+
+bool launchAntigravityApp()
+{
+    if (isAntigravityAppRunning())
+        return true;
+    auto appExe = findAntigravityAppExe();
+    if (!appExe.length)
+        return false;
+    try
+    {
+        version (Windows)
+        {
+            auto inFile = File("NUL", "rb");
+            auto outFile = File("NUL", "wb");
+            spawnProcess([appExe], inFile, outFile, outFile, null, Config.suppressConsole | Config.detached);
+            return true;
+        }
+        else version (OSX)
+        {
+            auto inFile = File("/dev/null", "rb");
+            auto outFile = File("/dev/null", "wb");
+            spawnProcess(["open", "-a", appExe], inFile, outFile, outFile, null, Config.detached);
+            return true;
+        }
+        else
+        {
+            auto inFile = File("/dev/null", "rb");
+            auto outFile = File("/dev/null", "wb");
+            spawnProcess([appExe], inFile, outFile, outFile, null, Config.detached);
+            return true;
+        }
+    }
+    catch (Exception)
+    {
+        return false;
+    }
+}
+
+bool waitForBridgeReady(string ipcPath, long timeoutSeconds = 20)
+{
+    auto deadline = MonoTime.currTime + seconds(timeoutSeconds > 0 ? timeoutSeconds : 1);
+    while (MonoTime.currTime < deadline)
+    {
+        auto ping = antigravityIpcCall(ipcPath, "ping", parseJSON(`{}`), 250);
+        if (ping.ok)
+            return true;
+        Thread.sleep(msecs(500));
+    }
+    auto last = antigravityIpcCall(ipcPath, "ping", parseJSON(`{}`), 250);
+    return last.ok;
+}
+
+DrainSummary drainAntigravityQueue(string queuePath = "", AgentApiRunner runner = null)
+{
+    auto path = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+    DrainSummary summary;
+    synchronized (g_queueMutex)
+    {
+        auto items = loadAntigravityQueueUnlocked(path);
+        if (!items.length)
+            return summary;
+        QueuedAntigravityItem[] remaining;
+        foreach (it; items)
+        {
+            summary.attempted++;
+            JSONValue req = JSONValue.emptyObject;
+            req["id"] = it.id;
+            req["method"] = it.method;
+            req["params"] = it.params;
+            bool ignoredStop;
+            auto resp = dispatchAntigravityRequest(req, runner, ignoredStop, path);
+            if ("ok" in resp && resp["ok"].type == JSONType.true_)
+            {
+                summary.delivered++;
+            }
+            else
+            {
+                it.attempts++;
+                string msg = "dispatch failed";
+                if ("error" in resp && resp["error"].type == JSONType.object)
+                {
+                    auto m = extractStringField(resp["error"], "message");
+                    if (m.length)
+                        msg = m;
+                }
+                it.lastError = redactSecrets(msg);
+                summary.errors ~= it.id ~ ": " ~ it.lastError;
+                remaining ~= it;
+            }
+        }
+        summary.remaining = remaining.length;
+        saveAntigravityQueueUnlocked(remaining, path);
+    }
+    return summary;
+}
 
 struct AntigravityIpcCallResult
 {
@@ -316,7 +643,7 @@ private string classifyAgentApiError(string output)
 }
 
 /// Dispatches one NDJSON request against `agentapi`. Never logs or returns secret values.
-JSONValue dispatchAntigravityRequest(JSONValue req, AgentApiRunner runner, out bool shouldStop)
+JSONValue dispatchAntigravityRequest(JSONValue req, AgentApiRunner runner, out bool shouldStop, string queuePath = "")
 {
     shouldStop = false;
     auto start = MonoTime.currTime;
@@ -394,6 +721,12 @@ JSONValue dispatchAntigravityRequest(JSONValue req, AgentApiRunner runner, out b
             result["hasCsrfToken"] = hasCsrfToken;
             result["sidecarId"] = sidecarId;
             result["dataDir"] = dataDir;
+            result["queuePath"] = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+            result["queueCount"] = cast(long) loadAntigravityQueue(queuePath).length;
+            break;
+        case "drainQueue":
+            auto drained = drainAntigravityQueue(queuePath, runner);
+            result = drainSummaryToJson(drained);
             break;
         case "newConversation":
             auto text = paramStr("text");
@@ -680,7 +1013,20 @@ version (Windows)
         return res;
     }
 
-    int serveAntigravityBridge(string ipcPath, long idleTimeoutSeconds = 0, AgentApiRunner runner = null)
+    private void spawnStartupDrain(string queuePath, AgentApiRunner runner)
+    {
+        auto qPath = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+        if (!loadAntigravityQueue(qPath).length)
+            return;
+        auto drainer = new Thread(() {
+            Thread.sleep(msecs(150));
+            drainAntigravityQueue(qPath, runner);
+        });
+        drainer.isDaemon = true;
+        drainer.start();
+    }
+
+    int serveAntigravityBridge(string ipcPath, long idleTimeoutSeconds = 0, AgentApiRunner runner = null, string queuePath = "")
     {
         auto sd = buildOwnerOnlySecurityDescriptor();
         scope (exit)
@@ -691,6 +1037,8 @@ version (Windows)
         sa.nLength = SECURITY_ATTRIBUTES.sizeof;
         sa.lpSecurityDescriptor = sd;
         sa.bInheritHandle = FALSE;
+
+        spawnStartupDrain(queuePath, runner);
 
         auto wpath = ipcPath.toUTF16z;
         auto lastActivity = MonoTime.currTime;
@@ -726,7 +1074,7 @@ version (Windows)
                 try
                 {
                     auto req = parseJSON(line);
-                    resp = dispatchAntigravityRequest(req, runner, shouldStop);
+                    resp = dispatchAntigravityRequest(req, runner, shouldStop, queuePath);
                 }
                 catch (Exception exc)
                 {
@@ -822,7 +1170,7 @@ else
         }
     }
 
-    int serveAntigravityBridge(string ipcPath, long idleTimeoutSeconds = 0, AgentApiRunner runner = null)
+    int serveAntigravityBridge(string ipcPath, long idleTimeoutSeconds = 0, AgentApiRunner runner = null, string queuePath = "")
     {
         import std.string : toStringz;
         auto parent = dirName(ipcPath);
@@ -840,6 +1188,17 @@ else
         listener.bind(new UnixAddress(ipcPath));
         chmod(ipcPath.toStringz, 0x180); // 0600
         listener.listen(8);
+
+        auto qPath = queuePath.length ? queuePath : defaultAntigravityQueuePath();
+        if (loadAntigravityQueue(qPath).length)
+        {
+            auto drainer = new Thread(() {
+                Thread.sleep(msecs(150));
+                drainAntigravityQueue(qPath, runner);
+            });
+            drainer.isDaemon = true;
+            drainer.start();
+        }
 
         while (true)
         {
@@ -864,7 +1223,7 @@ else
             }
             bool shouldStop = false;
             auto req = parseJSON(acc.strip);
-            auto resp = dispatchAntigravityRequest(req, runner, shouldStop);
+            auto resp = dispatchAntigravityRequest(req, runner, shouldStop, queuePath);
             conn.send(resp.toString() ~ "\n");
             if (shouldStop)
                 return 0;
@@ -873,7 +1232,18 @@ else
 }
 
 /// Runs a local `ipc` door request against the Antigravity sidecar bridge.
-DoorResult runAntigravityIpcDoor(Door door, DoorRequest request)
+///
+/// Option 1 fallback policy for mutating operations (`newConversation` / `sendMessage`):
+/// when the bridge pipe is unreachable, attempts to launch the Antigravity App and
+/// wait briefly for the sidecar pipe; if still unreachable, persists the request to
+/// `antigravity-queue.json` so it drains automatically when `Agent Bus Bridge` starts.
+DoorResult runAntigravityIpcDoor(
+    Door door,
+    DoorRequest request,
+    AppLauncher launcher = null,
+    string queuePathOverride = "",
+    long launchWaitOverride = -1
+)
 {
     DoorResult res;
     res.doorKind = "ipc";
@@ -939,6 +1309,60 @@ DoorResult runAntigravityIpcDoor(Door door, DoorRequest request)
     }
 
     auto call = antigravityIpcCall(ipcPath, door.detail, params);
+    const bool isMutating = (door.detail == "newConversation" || door.detail == "sendMessage");
+    if (!call.reachable && isMutating)
+    {
+        const bool allowLaunch = environment.get("AGENT_BUS_ANTIGRAVITY_NO_AUTO_LAUNCH", "").strip != "1";
+        long waitSec = 20;
+        if (launchWaitOverride >= 0)
+        {
+            waitSec = launchWaitOverride;
+        }
+        else
+        {
+            auto envWait = environment.get("AGENT_BUS_ANTIGRAVITY_LAUNCH_WAIT_SECONDS", "").strip;
+            if (envWait.length)
+            {
+                try
+                {
+                    auto parsed = to!long(envWait);
+                    if (parsed >= 0)
+                        waitSec = parsed;
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        if (allowLaunch || launcher !is null)
+        {
+            bool launched = launcher !is null ? launcher() : launchAntigravityApp();
+            if (launched && waitSec > 0 && waitForBridgeReady(ipcPath, waitSec))
+                call = antigravityIpcCall(ipcPath, door.detail, params);
+        }
+
+        if (!call.reachable)
+        {
+            auto qPath = queuePathOverride.length ? queuePathOverride : defaultAntigravityQueuePath();
+            auto queuedId = enqueueAntigravityMessage(door.detail, params, qPath);
+            JSONValue qSummary = JSONValue.emptyObject;
+            qSummary["queued"] = true;
+            qSummary["queueId"] = queuedId;
+            qSummary["queuePath"] = qPath;
+            qSummary["method"] = door.detail;
+            res.outcome = Outcome.ok;
+            res.exitCode = 0;
+            res.doorKind = "ipc";
+            res.delivery = "queued";
+            res.messageId = queuedId;
+            res.message = "Antigravity sidecar bridge is not reachable yet; queued as "
+                ~ queuedId ~ " (will deliver automatically when Agent Bus Bridge starts).";
+            res.text = qSummary.toPrettyString(JSONOptions.doNotEscapeSlashes);
+            return res;
+        }
+    }
+
     res.latencyMs = call.latencyMs;
     res.delivery = call.delivery;
     if (!call.ok)
@@ -1137,4 +1561,65 @@ unittest
     assert(manifest["args"].array.length == 2);
     assert(manifest["args"].array[0].str == "antigravity-bridge");
     assert(manifest["args"].array[1].str == "serve");
+
+    // Option 1 test 1: auto-launch brings up bridge and delivers immediately.
+    auto launchPipe = defaultAntigravityIpcPath("agent-bus-ag-launch-" ~ randomUUID().toString()[0 .. 8]);
+    auto launchQueue = buildPath(tmpRoot, "launch-queue.json");
+    int launchSrvExit = -1;
+    Thread launchSrv;
+    d.detail = "newConversation";
+    req.ipcPath = launchPipe;
+    req.title = "Auto-launched";
+    req.model = "flash";
+    req.text = "hello after launch";
+    bool launcherCalled = false;
+    auto autoLaunched = runAntigravityIpcDoor(d, req, () {
+        launcherCalled = true;
+        launchSrv = new Thread(() { launchSrvExit = serveAntigravityBridge(launchPipe, 10, mockRunner, launchQueue); });
+        launchSrv.start();
+        return true;
+    }, launchQueue, 5);
+    assert(launcherCalled);
+    assert(autoLaunched.outcome == Outcome.ok && autoLaunched.delivery == "accepted");
+    assert(autoLaunched.sessionId == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    assert(loadAntigravityQueue(launchQueue).length == 0);
+    antigravityIpcCall(launchPipe, "shutdown", parseJSON(`{}`), 500);
+    launchSrv.join();
+    assert(launchSrvExit == 0);
+
+    // Option 1 test 2: queue fallback when unreachable + auto-drain when bridge starts.
+    auto offlinePipe = defaultAntigravityIpcPath("agent-bus-ag-offline-" ~ randomUUID().toString()[0 .. 8]);
+    auto drainQueue = buildPath(tmpRoot, "drain-queue.json");
+    recorded = null;
+    req.ipcPath = offlinePipe;
+    req.title = "Queued Job";
+    req.text = "deliver on next start";
+    auto queued = runAntigravityIpcDoor(d, req, () => false, drainQueue, 1);
+    assert(queued.outcome == Outcome.ok && queued.delivery == "queued" && queued.messageId.length > 0);
+    assert(loadAntigravityQueue(drainQueue).length == 1);
+
+    auto drainPipe = defaultAntigravityIpcPath("agent-bus-ag-drain-" ~ randomUUID().toString()[0 .. 8]);
+    int drainSrvExit = -1;
+    auto drainSrv = new Thread(() { drainSrvExit = serveAntigravityBridge(drainPipe, 10, mockRunner, drainQueue); });
+    drainSrv.start();
+    bool drainedOk = false;
+    foreach (_; 0 .. 40)
+    {
+        if (loadAntigravityQueue(drainQueue).length == 0 && recorded.length > 0)
+        {
+            drainedOk = true;
+            break;
+        }
+        Thread.sleep(msecs(50));
+    }
+    assert(drainedOk, "Expected startup auto-drain to deliver queued item and empty queue");
+    assert(recorded[$ - 1].canFind("deliver on next start"));
+
+    // Explicit drainQueue RPC returns clean zero summary when already drained.
+    auto rpcDrain = antigravityIpcCall(drainPipe, "drainQueue", parseJSON(`{}`), 500);
+    assert(rpcDrain.ok && rpcDrain.result["attempted"].integer == 0 && rpcDrain.result["remaining"].integer == 0);
+
+    antigravityIpcCall(drainPipe, "shutdown", parseJSON(`{}`), 500);
+    drainSrv.join();
+    assert(drainSrvExit == 0);
 }

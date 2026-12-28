@@ -32,7 +32,7 @@ Commands:
                    [--chat-id ID] [--cwd DIR] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
   style-brief      --model SLUG [--style MODE]
   acp-probe        --app A --version V [--cwd DIR] [--try-session]
-  antigravity-bridge serve|status|stop|install-sidecar [--ipc-path PATH] [--idle-timeout SECONDS]
+  antigravity-bridge serve|status|stop|install-sidecar|queue|drain [--ipc-path PATH] [--idle-timeout SECONDS]
                    [--sidecar-id ID] [--out-dir DIR] [--binary PATH] [--dry-run]
   antigravity-probe [--ipc-path PATH]
   grok-bot-bridge  serve|status|stop [--ipc-path PATH] [--idle-timeout SECONDS]
@@ -596,14 +596,15 @@ void printResult(DoorResult result)
         stderr.writeln("The harness needs a login. agent-bus does not log in for you.");
 }
 
-/// Manages the Antigravity App sidecar IPC bridge (`serve|status|stop|install-sidecar`).
+/// Manages the Antigravity App sidecar IPC bridge (`serve|status|stop|install-sidecar|queue|drain`).
 private int antigravityBridge(Args args)
 {
     import std.file : exists, thisExePath;
-    import std.json : JSONOptions, parseJSON;
+    import std.json : JSONOptions, JSONValue, parseJSON;
     import std.stdio : stdout;
     import agentbus.antigravity_ipc : antigravityIpcCall, buildSidecarManifestJson,
-        defaultAntigravityIpcPath, installAntigravitySidecar, serveAntigravityBridge;
+        defaultAntigravityIpcPath, defaultAntigravityQueuePath, installAntigravitySidecar,
+        loadAntigravityQueue, queueItemToJson, serveAntigravityBridge;
 
     auto ipcPath = args.ipcPath.length ? args.ipcPath : defaultAntigravityIpcPath("agent-bus-antigravity");
     switch (args.subcommand)
@@ -657,8 +658,32 @@ private int antigravityBridge(Args args)
             writeln("note=Created DISABLED. Enable '" ~ sidecarId ~ "' in Antigravity Automations.");
         return 0;
 
+    case "queue":
+        auto qPath = defaultAntigravityQueuePath();
+        auto items = loadAntigravityQueue(qPath);
+        writeln("queue_path=" ~ qPath);
+        writeln("queued_count=" ~ to!string(items.length));
+        JSONValue arr = JSONValue(JSONValue[].init);
+        foreach (it; items)
+            arr.array ~= queueItemToJson(it);
+        writeln(arr.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        return 0;
+
+    case "drain":
+        writeln("ipc_path=" ~ ipcPath);
+        auto drained = antigravityIpcCall(ipcPath, "drainQueue", parseJSON(`{}`), 500);
+        if (!drained.ok)
+        {
+            writeln("drained=false");
+            writeln("reason=" ~ drained.message);
+            return 1;
+        }
+        writeln("drained=true");
+        writeln(drained.result.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        return 0;
+
     default:
-        stderr.writeln("antigravity-bridge needs serve, status, stop, or install-sidecar.");
+        stderr.writeln("antigravity-bridge needs serve, status, stop, install-sidecar, queue, or drain.");
         return 1;
     }
 }
@@ -671,13 +696,16 @@ private int antigravityProbe(Args args)
     import std.json : JSONOptions, parseJSON;
     import std.path : buildPath;
     import agentbus.antigravity_ipc : antigravityIpcCall, defaultAntigravityIpcPath,
-        defaultAntigravitySidecarsDir, resolveAgentApiArgv;
+        defaultAntigravityQueuePath, defaultAntigravitySidecarsDir, loadAntigravityQueue,
+        resolveAgentApiArgv;
 
     auto ipcPath = args.ipcPath.length ? args.ipcPath : defaultAntigravityIpcPath("agent-bus-antigravity");
     auto sidecarId = args.sidecarId.length ? args.sidecarId : "agent-bus-bridge";
     auto manifestPath = buildPath(args.outDir.length ? args.outDir : defaultAntigravitySidecarsDir(),
         sidecarId, "sidecar.json");
     auto agentApiArgv = resolveAgentApiArgv();
+    auto qPath = defaultAntigravityQueuePath();
+    auto qItems = loadAntigravityQueue(qPath);
 
     writeln("ipc_path=" ~ ipcPath);
     writeln("sidecar_manifest=" ~ manifestPath);
@@ -685,6 +713,8 @@ private int antigravityProbe(Args args)
     writeln("agentapi_available=" ~ (agentApiArgv.length ? "true" : "false"));
     if (agentApiArgv.length)
         writeln("agentapi_argv=" ~ agentApiArgv.join(" "));
+    writeln("queue_path=" ~ qPath);
+    writeln("queued_count=" ~ to!string(qItems.length));
 
     auto ping = antigravityIpcCall(ipcPath, "ping", parseJSON(`{}`), 150);
     writeln("ipc_running=" ~ (ping.ok ? "true" : "false"));
@@ -1312,9 +1342,10 @@ bool parseArgs(string[] argv, ref Args args, out string error)
         return true;
     case "antigravity-bridge":
         if (args.subcommand != "serve" && args.subcommand != "status"
-            && args.subcommand != "stop" && args.subcommand != "install-sidecar")
+            && args.subcommand != "stop" && args.subcommand != "install-sidecar"
+            && args.subcommand != "queue" && args.subcommand != "drain")
         {
-            error = "antigravity-bridge needs serve, status, stop, or install-sidecar.";
+            error = "antigravity-bridge needs serve, status, stop, install-sidecar, queue, or drain.";
             return false;
         }
         return true;
@@ -1733,6 +1764,12 @@ unittest
     Args agBridge;
     assert(parseArgs(["agent-bus", "antigravity-bridge", "install-sidecar", "--sidecar-id", "my-bridge", "--dry-run"], agBridge, error), error);
     assert(agBridge.subcommand == "install-sidecar" && agBridge.sidecarId == "my-bridge" && agBridge.dryRun);
+    Args agQueue;
+    assert(parseArgs(["agent-bus", "antigravity-bridge", "queue"], agQueue, error), error);
+    assert(agQueue.subcommand == "queue");
+    Args agDrain;
+    assert(parseArgs(["agent-bus", "antigravity-bridge", "drain"], agDrain, error), error);
+    assert(agDrain.subcommand == "drain");
     Args agBad;
     assert(!parseArgs(["agent-bus", "antigravity-bridge", "bogus"], agBad, error));
     Args agProbe;
