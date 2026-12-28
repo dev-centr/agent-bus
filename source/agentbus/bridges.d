@@ -174,7 +174,7 @@ private HarnessBridgeStatus inspectGrokBotBridge(string gbIpcPath)
     {
         s.state = "cold-gateway-only";
         s.detail = "Signed in with usable gateway descriptor; warm IPC bridge is not running.";
-        s.nextAction = "Optional warm IPC: start 'agent-bus grok-bot-bridge serve' (recommended via Rundock). Cold gateway already works.";
+        s.nextAction = "Optional warm IPC: run 'agent-bus grok-bot-bridge serve' as a normal OS background/startup daemon (not Rundock). Cold gateway already works.";
     }
     else
     {
