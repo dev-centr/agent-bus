@@ -97,6 +97,12 @@ string defaultOperationForApp(string app, bool hasChatId) @safe pure
     case "agy":
     case "cursor":
         return hasChatId ? "acp-session-prompt" : "acp-session-new";
+    case "hermes":
+        return hasChatId ? "acp-session-prompt" : "acp-session-new";
+    case "codex":
+        return hasChatId ? "queue-message" : "start-headless";
+    case "claude":
+        return hasChatId ? "prompt-session" : "start-headless";
     case "harness":
         return "prompt-node";
     case "grok-bot":
@@ -315,6 +321,11 @@ unittest
     assert(defaultOperationForApp("agy", false) == "acp-session-new");
     assert(defaultOperationForApp("harness", true) == "prompt-node");
     assert(defaultOperationForApp("codex", false) == "start-headless");
+    assert(defaultOperationForApp("codex", true) == "queue-message");
+    assert(defaultOperationForApp("hermes", false) == "acp-session-new");
+    assert(defaultOperationForApp("hermes", true) == "acp-session-prompt");
+    assert(defaultOperationForApp("claude", false) == "start-headless");
+    assert(defaultOperationForApp("claude", true) == "prompt-session");
     assert(inferHarnessFromAddress("grok@example.com") == "grok");
     string botTarget;
     assert(inferHarnessFromAddress("grok-bot+General@example.com", botTarget) == "grok-bot");

@@ -1,0 +1,22 @@
+{
+  "app": "claude",
+  "version": "1.0.0",
+  "model_args": ["--model", "{model}"],
+  "notes": [
+    "Native Claude Code CLI shares its session store across CLI invocations (`~/.claude/projects/`), so no custom sidecar bridge is needed."
+  ],
+  "operations": {
+    "start-headless": {
+      "mcp": null,
+      "cli": ["claude", "-p", "--output-format", "stream-json", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "prompt-session": {
+      "mcp": null,
+      "cli": ["claude", "-p", "--resume", "{chatId}", "--output-format", "stream-json", "{text}"],
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

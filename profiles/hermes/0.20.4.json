@@ -1,0 +1,59 @@
+{
+  "app": "hermes",
+  "version": "0.20.4",
+  "acp_launch": ["hermes", "acp"],
+  "model_args": ["-m", "{model}"],
+  "notes": [
+    "Recorded against Hermes Agent v0.20.4 on Windows.",
+    "Hermes natively serves the Agent Client Protocol (`hermes acp`) and non-interactive queries (`hermes chat -q`), so no custom sidecar bridge is needed."
+  ],
+  "operations": {
+    "acp-session-new": {
+      "mcp": null,
+      "acp": "session/new",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-load": {
+      "mcp": null,
+      "acp": "session/load",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-prompt": {
+      "mcp": null,
+      "acp": "session/prompt",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-cancel": {
+      "mcp": null,
+      "acp": "session/cancel",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "acp-session-list": {
+      "mcp": null,
+      "acp": "session/list",
+      "cli": null,
+      "hack": null,
+      "worst_case": null
+    },
+    "start-headless": {
+      "mcp": null,
+      "cli": ["hermes", "chat", "-q", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "prompt-session": {
+      "mcp": null,
+      "cli": ["hermes", "chat", "--resume", "{chatId}", "-q", "{text}"],
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

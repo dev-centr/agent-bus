@@ -1,0 +1,35 @@
+{
+  "app": "codex",
+  "version": "0.180.0",
+  "model_args": ["-m", "{model}"],
+  "notes": [
+    "Recorded against codex-cli 0.180.0 on Windows.",
+    "Codex CLI natively shares its session store across CLI invocations and supports non-interactive execution (`codex exec`) and queueing messages onto existing threads (`codex queue --thread <id> --message <text> --resume`), so no custom sidecar bridge is needed."
+  ],
+  "operations": {
+    "start-headless": {
+      "mcp": null,
+      "cli": ["codex", "exec", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "prompt-session": {
+      "mcp": null,
+      "cli": ["codex", "exec", "resume", "{chatId}", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "queue-message": {
+      "mcp": null,
+      "cli": ["codex", "queue", "--thread", "{chatId}", "--message", "{text}", "--resume"],
+      "hack": null,
+      "worst_case": null
+    },
+    "resume-session": {
+      "mcp": null,
+      "cli": ["codex", "resume", "{chatId}"],
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

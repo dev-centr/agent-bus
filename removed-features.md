@@ -21,6 +21,21 @@ An agent that tries that inherited profile and finds it needs a fix forks this p
 
 `agent-bus resolve` prints that instruction when the profile is inherited. `agent-bus repair-needed` prints the same checklist after a failed try.
 
+## Harness bridge matrix
+
+Run `agent-bus bridges status` (or `--json`) to inspect every harness on a machine, and `agent-bus bridges setup` to safely install missing sidecar manifests (never auto-enabling sidecars or editing app `config.json`).
+
+| Harness | Profile | Needs local bridge? | Primary door | Notes |
+| --- | --- | --- | --- | --- |
+| Antigravity App | `profiles/antigravity/2.43.1.json` | Yes (required for UI threads) | `sidecar-ipc (agentapi)` | Official `"command"` sidecar (`agent-bus antigravity-bridge serve`). Option 1 auto-launches or queues into `antigravity-queue.json`. |
+| Grok Bot Desktop | `profiles/grok-bot/1.15.1.json` | Optional (warm IPC) | `ipc -> gateway -> cli` | Start `agent-bus grok-bot-bridge serve` for warm IPC; cold gateway works without it. |
+| Cursor | `profiles/cursor/3.33.23.json` | No (CLI/ACP native) | `acp / cli` | Desktop composer store has no official bridge; use `cursor-session-sync` if CLI auth lapses. |
+| Codex CLI | `profiles/codex/0.180.0.json` | No | `native cli (exec / queue)` | Shared session store; `codex exec` and `codex queue --thread <id> --resume`. |
+| Hermes Agent | `profiles/hermes/0.20.4.json` | No | `acp / cli` | Native `hermes acp` and `hermes chat -q`. |
+| Claude Code | `profiles/claude/1.0.0.json` | No | `native cli (-p / --resume)` | Shared session store (`~/.claude/projects/`). |
+| Grok Build CLI | `profiles/grok/1.0.116.json` | No | `native cli (-p / --resume)` | Standalone CLI (separate from Grok Bot / Cursor). |
+| DevCentr Harness | `profiles/harness/0.6.0.json` | No | `mcp / cli` | Native MCP and CLI doors. |
+
 ## Open gaps
 
 - Cursor desktop chats have no MCP tool and no CLI command that submits into an existing composer. `agent --resume <chatId>` continues a CLI session, which is a different store. The prompt URL always creates a new chat, and overlapping opens do not queue.

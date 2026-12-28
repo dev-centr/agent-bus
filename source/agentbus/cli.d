@@ -35,6 +35,7 @@ Commands:
   antigravity-bridge serve|status|stop|install-sidecar|queue|drain [--ipc-path PATH] [--idle-timeout SECONDS]
                    [--sidecar-id ID] [--out-dir DIR] [--binary PATH] [--dry-run]
   antigravity-probe [--ipc-path PATH]
+  bridges          status|setup [--json] [--dry-run] [--ipc-path PATH] [--out-dir DIR] [--binary PATH]
   grok-bot-bridge  serve|status|stop [--ipc-path PATH] [--idle-timeout SECONDS]
   grok-bot-probe   [--ipc-path PATH] [--live]
   deps             check|install-cmd|install [grok-bot-cli] [--offline] [--offline-bundle FILE]
@@ -156,6 +157,8 @@ int run(string[] argv, string defaultProfiles)
         return antigravityBridge(args);
     case "antigravity-probe":
         return antigravityProbe(args);
+    case "bridges":
+        return bridgesCommand(args);
     case "grok-bot-bridge":
         return grokBotBridge(args);
     case "grok-bot-probe":
@@ -732,6 +735,61 @@ private int antigravityProbe(Args args)
     return 0;
 }
 
+/// Inspects or safely sets up local harness bridges across all known harnesses.
+private int bridgesCommand(Args args)
+{
+    import std.file : thisExePath;
+    import std.json : JSONOptions, JSONType;
+    import agentbus.bridges : bridgesReportToJson, inspectAllHarnessBridges, setupHarnessBridges;
+
+    switch (args.subcommand)
+    {
+    case "status":
+        auto list = inspectAllHarnessBridges(args.ipcPath, "", args.outDir);
+        if (args.jsonOut)
+        {
+            writeln(bridgesReportToJson(list).toPrettyString(JSONOptions.doNotEscapeSlashes));
+            return 0;
+        }
+        foreach (s; list)
+        {
+            writeln(s.harness ~ "  [" ~ s.state ~ "]  " ~ s.transport
+                ~ (s.queuedCount > 0 ? ("  queued=" ~ to!string(s.queuedCount)) : "")
+                ~ (s.detail.length ? ("  " ~ s.detail) : ""));
+            if (s.nextAction.length)
+                writeln("  next: " ~ s.nextAction);
+        }
+        return 0;
+
+    case "setup":
+        auto binPath = args.binaryPath.length ? args.binaryPath : thisExePath();
+        auto res = setupHarnessBridges(binPath, args.dryRun, args.outDir, args.ipcPath);
+        if (args.jsonOut)
+        {
+            writeln(res.toPrettyString(JSONOptions.doNotEscapeSlashes));
+            return 0;
+        }
+        writeln("dry_run=" ~ (args.dryRun ? "true" : "false"));
+        if ("actionsTaken" in res && res["actionsTaken"].type == JSONType.array)
+        {
+            if (res["actionsTaken"].array.length == 0)
+                writeln("actions=none");
+            foreach (a; res["actionsTaken"].array)
+                writeln("action=" ~ a["harness"].str ~ ":" ~ a["action"].str ~ " (" ~ a["manifestPath"].str ~ ")");
+        }
+        if ("remainingNextActions" in res && res["remainingNextActions"].type == JSONType.array)
+        {
+            foreach (na; res["remainingNextActions"].array)
+                writeln("next[" ~ na["harness"].str ~ "]=" ~ na["nextAction"].str);
+        }
+        return 0;
+
+    default:
+        stderr.writeln("bridges needs status or setup.");
+        return 1;
+    }
+}
+
 /// Manages the warm local IPC bridge for Grok Bot (`serve|status|stop`).
 private int grokBotBridge(Args args)
 {
@@ -1306,7 +1364,7 @@ bool parseArgs(string[] argv, ref Args args, out string error)
     args.command = argv[index];
     index++;
     if ((args.command == "quota-resume" || args.command == "grok-bot-bridge"
-        || args.command == "antigravity-bridge"
+        || args.command == "antigravity-bridge" || args.command == "bridges"
         || args.command == "deps" || args.command == "channels")
         && index < argv.length && !argv[index].startsWith("--"))
     {
@@ -1339,6 +1397,13 @@ bool parseArgs(string[] argv, ref Args args, out string error)
     case "acp-probe":
         return require(args.app, "--app", error) && require(args.versionText, "--version", error);
     case "antigravity-probe":
+        return true;
+    case "bridges":
+        if (args.subcommand != "status" && args.subcommand != "setup")
+        {
+            error = "bridges needs status or setup.";
+            return false;
+        }
         return true;
     case "antigravity-bridge":
         if (args.subcommand != "serve" && args.subcommand != "status"
@@ -1775,6 +1840,14 @@ unittest
     Args agProbe;
     assert(parseArgs(["agent-bus", "antigravity-probe", "--ipc-path", `\\.\pipe\custom`], agProbe, error), error);
     assert(agProbe.command == "antigravity-probe" && agProbe.ipcPath == `\\.\pipe\custom`);
+    Args brStatus;
+    assert(parseArgs(["agent-bus", "bridges", "status", "--json"], brStatus, error), error);
+    assert(brStatus.command == "bridges" && brStatus.subcommand == "status" && brStatus.jsonOut);
+    Args brSetup;
+    assert(parseArgs(["agent-bus", "bridges", "setup", "--dry-run"], brSetup, error), error);
+    assert(brSetup.command == "bridges" && brSetup.subcommand == "setup" && brSetup.dryRun);
+    Args brBad;
+    assert(!parseArgs(["agent-bus", "bridges", "bogus"], brBad, error));
     Args agSub;
     assert(parseArgs(["agent-bus", "submit", "--app", "antigravity", "--version", "2.43.1",
         "--operation", "new-conversation", "--title", "Build Check", "--text", "hi"], agSub, error), error);
