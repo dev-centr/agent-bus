@@ -39,6 +39,8 @@ struct DoorRequest
     int limit = 40;
     /// Thread root id for `getThread`.
     string threadRootId;
+    /// Optional conversation title for Antigravity `agentapi`.
+    string title;
 }
 
 /// The outcome classes the quota-resume queue acts on.
@@ -181,6 +183,8 @@ DoorResult runDoors(Door[] doors, DoorRequest request, bool allowFallback,
 {
     import core.time : MonoTime;
     import std.conv : to;
+    import std.string : startsWith;
+    import agentbus.antigravity_ipc : runAntigravityIpcDoor;
     import agentbus.grokbot_gateway : runGrokBotGatewayDoor;
     import agentbus.grokbot_ipc : runGrokBotIpcDoor;
 
@@ -206,7 +210,13 @@ DoorResult runDoors(Door[] doors, DoorRequest request, bool allowFallback,
             switch (door.kind)
             {
             case "ipc":
-                current = runGrokBotIpcDoor(door, request);
+                if (door.ipcEndpoint.startsWith("agent-bus-antigravity")
+                    || door.detail == "newConversation"
+                    || door.detail == "sendMessage"
+                    || door.detail == "getConversationMetadata")
+                    current = runAntigravityIpcDoor(door, request);
+                else
+                    current = runGrokBotIpcDoor(door, request);
                 break;
             case "gateway":
                 current = runGrokBotGatewayDoor(door, request);

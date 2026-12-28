@@ -1,23 +1,29 @@
 {
   "app": "agy",
   "version": "1.5.21",
+  "ipc_endpoint": "agent-bus-antigravity",
   "acp_launch": ["agy", "acp"],
   "notes": [
     "agy is the Google Antigravity CLI. Its version is the key here, not the Antigravity IDE build.",
     "agy acp answered initialize on Windows as 'Antigravity ACP Server' 1.5.21 with loadSession, session list, resume, and close.",
     "authMethods: oauth-personal, oauth-business, gemini-api-key, agent-platform. No acp_auth_method is recorded; pass --auth-method once the right one is known.",
     "The cli doors are taken from agy --help and have not been run yet. agy runs in the --cwd folder.",
-    "Print mode does not add --dangerously-skip-permissions."
+    "Print mode does not add --dangerously-skip-permissions.",
+    "start-headless and prompt-conversation prefer the Antigravity App sidecar bridge (`ipc` via `agent-bus antigravity-bridge serve`) when running so conversations appear in the App UI, and fall back to `agy -p` otherwise."
   ],
   "operations": {
     "start-headless": {
+      "priority": ["ipc", "cli"],
       "mcp": null,
+      "ipc": "newConversation",
       "cli": ["agy", "-p", "--output-format", "stream-json", "{text}"],
       "hack": null,
       "worst_case": null
     },
     "prompt-conversation": {
+      "priority": ["ipc", "cli"],
       "mcp": null,
+      "ipc": "sendMessage",
       "cli": ["agy", "-p", "--conversation", "{chatId}", "--output-format", "stream-json", "{text}"],
       "hack": null,
       "worst_case": null

@@ -53,6 +53,7 @@ string inferHarnessFromAddress(string toAddr, out string extractedChatId) @safe 
     switch (local)
     {
     case "antigravity":
+        return "antigravity";
     case "agy":
         return "agy";
     case "cursor":
@@ -91,6 +92,8 @@ string defaultOperationForApp(string app, bool hasChatId) @safe pure
 {
     switch (app.toLower)
     {
+    case "antigravity":
+        return hasChatId ? "send-message" : "new-conversation";
     case "agy":
     case "cursor":
         return hasChatId ? "acp-session-prompt" : "acp-session-new";
@@ -303,10 +306,12 @@ unittest
     const j = `{"from":"me@example.com","to":"antigravity@example.com","subject":"Status","conversation_id":"conv-42","body":"Please verify CI."}`;
     auto env = parseEmailEnvelope(j);
     assert(env.sourceFormat == "json");
-    assert(env.harness == "agy");
+    assert(env.harness == "antigravity");
     assert(env.chatId == "conv-42");
     assert(env.bodyText == "Please verify CI.");
-    assert(defaultOperationForApp(env.harness, true) == "acp-session-prompt");
+    assert(defaultOperationForApp(env.harness, true) == "send-message");
+    assert(defaultOperationForApp("antigravity", false) == "new-conversation");
+    assert(defaultOperationForApp("agy", true) == "acp-session-prompt");
     assert(defaultOperationForApp("agy", false) == "acp-session-new");
     assert(defaultOperationForApp("harness", true) == "prompt-node");
     assert(defaultOperationForApp("codex", false) == "start-headless");

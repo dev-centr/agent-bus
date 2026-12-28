@@ -22,7 +22,7 @@ Commands:
   resolve          --app A --version V --operation OP [--door auto|mcp|ipc|acp|gateway|cli|hack|worst_case]
   repair-needed    --app A --version V --profile-version P --operation OP
   submit           --app A --version V --operation OP [--chat-id ID] [--text T | --prompt-file FILE]
-                   [--door auto|mcp|ipc|acp|gateway|cli|hack|worst_case] [--no-fallback]
+                   [--title TITLE] [--door auto|mcp|ipc|acp|gateway|cli|hack|worst_case] [--no-fallback]
                    [--ipc-path PATH] [--wait-reply] [--after ENTRY_ID] [--limit N]
                    [--email-file FILE | --email-stdin]
                    [--cwd DIR] [--timeout SECONDS] [--permission reject|allow-once|allow-always]
@@ -32,6 +32,9 @@ Commands:
                    [--chat-id ID] [--cwd DIR] [--model SLUG] [--style MODE|none] [--run] [--dry-run]
   style-brief      --model SLUG [--style MODE]
   acp-probe        --app A --version V [--cwd DIR] [--try-session]
+  antigravity-bridge serve|status|stop|install-sidecar [--ipc-path PATH] [--idle-timeout SECONDS]
+                   [--sidecar-id ID] [--out-dir DIR] [--binary PATH] [--dry-run]
+  antigravity-probe [--ipc-path PATH]
   grok-bot-bridge  serve|status|stop [--ipc-path PATH] [--idle-timeout SECONDS]
   grok-bot-probe   [--ipc-path PATH] [--live]
   deps             check|install-cmd|install [grok-bot-cli] [--offline] [--offline-bundle FILE]
@@ -100,6 +103,10 @@ struct Args
     string bodyText;
     string urgency;
     string layersFile;
+    string title;
+    string sidecarId;
+    string outDir;
+    string binaryPath;
     bool withSchema;
     int limit = 40;
     long idleTimeoutSeconds = 0;
@@ -145,6 +152,10 @@ int run(string[] argv, string defaultProfiles)
         return 0;
     case "acp-probe":
         return acpProbe(args);
+    case "antigravity-bridge":
+        return antigravityBridge(args);
+    case "antigravity-probe":
+        return antigravityProbe(args);
     case "grok-bot-bridge":
         return grokBotBridge(args);
     case "grok-bot-probe":
@@ -248,6 +259,7 @@ DoorRequest requestFrom(Args args)
     request.afterEntryId = args.afterEntryId;
     request.limit = args.limit;
     request.threadRootId = args.afterEntryId.length ? args.afterEntryId : args.entry;
+    request.title = args.title;
     if (args.text.length && args.style != "none" && (args.model.length || args.style.length))
     {
         import agentbus.style : composePrompt, loadCatalog, resolveStyle;
@@ -582,6 +594,112 @@ void printResult(DoorResult result)
     }
     if (result.outcome == Outcome.auth)
         stderr.writeln("The harness needs a login. agent-bus does not log in for you.");
+}
+
+/// Manages the Antigravity App sidecar IPC bridge (`serve|status|stop|install-sidecar`).
+private int antigravityBridge(Args args)
+{
+    import std.file : exists, thisExePath;
+    import std.json : JSONOptions, parseJSON;
+    import std.stdio : stdout;
+    import agentbus.antigravity_ipc : antigravityIpcCall, buildSidecarManifestJson,
+        defaultAntigravityIpcPath, installAntigravitySidecar, serveAntigravityBridge;
+
+    auto ipcPath = args.ipcPath.length ? args.ipcPath : defaultAntigravityIpcPath("agent-bus-antigravity");
+    switch (args.subcommand)
+    {
+    case "serve":
+        writeln("ipc_path=" ~ ipcPath);
+        writeln("status=listening");
+        stderr.flush();
+        stdout.flush();
+        return serveAntigravityBridge(ipcPath, args.idleTimeoutSeconds);
+
+    case "status":
+        writeln("ipc_path=" ~ ipcPath);
+        auto ping = antigravityIpcCall(ipcPath, "ping", parseJSON(`{}`), 200);
+        if (!ping.ok)
+        {
+            writeln("running=false");
+            writeln("reason=" ~ ping.message);
+            return 1;
+        }
+        writeln("running=true");
+        writeln("ping_ms=" ~ to!string(ping.latencyMs));
+        auto st = antigravityIpcCall(ipcPath, "status", parseJSON(`{}`), 1000);
+        if (st.ok)
+            writeln(st.result.toPrettyString(JSONOptions.doNotEscapeSlashes));
+        return 0;
+
+    case "stop":
+        writeln("ipc_path=" ~ ipcPath);
+        auto stopped = antigravityIpcCall(ipcPath, "shutdown", parseJSON(`{}`), 500);
+        if (!stopped.ok)
+        {
+            writeln("stopped=false");
+            writeln("reason=" ~ stopped.message);
+            return 1;
+        }
+        writeln("stopped=true");
+        return 0;
+
+    case "install-sidecar":
+        auto binPath = args.binaryPath.length ? args.binaryPath : thisExePath();
+        auto sidecarId = args.sidecarId.length ? args.sidecarId : "agent-bus-bridge";
+        auto manifestPath = installAntigravitySidecar(binPath, sidecarId, args.outDir, args.ipcPath, args.dryRun);
+        writeln("sidecar_id=" ~ sidecarId);
+        writeln("sidecar_manifest=" ~ manifestPath);
+        writeln("binary=" ~ binPath);
+        writeln("dry_run=" ~ (args.dryRun ? "true" : "false"));
+        if (args.dryRun)
+            writeln(buildSidecarManifestJson(binPath, args.ipcPath));
+        else if (exists(manifestPath))
+            writeln("note=Created DISABLED. Enable '" ~ sidecarId ~ "' in Antigravity Automations.");
+        return 0;
+
+    default:
+        stderr.writeln("antigravity-bridge needs serve, status, stop, or install-sidecar.");
+        return 1;
+    }
+}
+
+/// Read-only diagnostic probe for the Antigravity App sidecar bridge.
+/// Never prints tokens or secrets.
+private int antigravityProbe(Args args)
+{
+    import std.file : exists;
+    import std.json : JSONOptions, parseJSON;
+    import std.path : buildPath;
+    import agentbus.antigravity_ipc : antigravityIpcCall, defaultAntigravityIpcPath,
+        defaultAntigravitySidecarsDir, resolveAgentApiArgv;
+
+    auto ipcPath = args.ipcPath.length ? args.ipcPath : defaultAntigravityIpcPath("agent-bus-antigravity");
+    auto sidecarId = args.sidecarId.length ? args.sidecarId : "agent-bus-bridge";
+    auto manifestPath = buildPath(args.outDir.length ? args.outDir : defaultAntigravitySidecarsDir(),
+        sidecarId, "sidecar.json");
+    auto agentApiArgv = resolveAgentApiArgv();
+
+    writeln("ipc_path=" ~ ipcPath);
+    writeln("sidecar_manifest=" ~ manifestPath);
+    writeln("sidecar_installed=" ~ (exists(manifestPath) ? "true" : "false"));
+    writeln("agentapi_available=" ~ (agentApiArgv.length ? "true" : "false"));
+    if (agentApiArgv.length)
+        writeln("agentapi_argv=" ~ agentApiArgv.join(" "));
+
+    auto ping = antigravityIpcCall(ipcPath, "ping", parseJSON(`{}`), 150);
+    writeln("ipc_running=" ~ (ping.ok ? "true" : "false"));
+    if (ping.ok)
+    {
+        writeln("ipc_ping_ms=" ~ to!string(ping.latencyMs));
+        auto st = antigravityIpcCall(ipcPath, "status", parseJSON(`{}`), 500);
+        if (st.ok)
+            writeln(st.result.toPrettyString(JSONOptions.doNotEscapeSlashes));
+    }
+    else if (ping.message.length)
+    {
+        writeln("reason=" ~ ping.message);
+    }
+    return 0;
 }
 
 /// Manages the warm local IPC bridge for Grok Bot (`serve|status|stop`).
@@ -1158,6 +1276,7 @@ bool parseArgs(string[] argv, ref Args args, out string error)
     args.command = argv[index];
     index++;
     if ((args.command == "quota-resume" || args.command == "grok-bot-bridge"
+        || args.command == "antigravity-bridge"
         || args.command == "deps" || args.command == "channels")
         && index < argv.length && !argv[index].startsWith("--"))
     {
@@ -1189,6 +1308,16 @@ bool parseArgs(string[] argv, ref Args args, out string error)
             && require(args.operation, "--operation", error);
     case "acp-probe":
         return require(args.app, "--app", error) && require(args.versionText, "--version", error);
+    case "antigravity-probe":
+        return true;
+    case "antigravity-bridge":
+        if (args.subcommand != "serve" && args.subcommand != "status"
+            && args.subcommand != "stop" && args.subcommand != "install-sidecar")
+        {
+            error = "antigravity-bridge needs serve, status, stop, or install-sidecar.";
+            return false;
+        }
+        return true;
     case "grok-bot-probe":
         return true;
     case "grok-bot-bridge":
@@ -1458,6 +1587,18 @@ private bool takeFlag(string[] argv, ref size_t index, ref Args args, out string
     case "--layers-file":
         args.layersFile = value;
         break;
+    case "--title":
+        args.title = value;
+        break;
+    case "--sidecar-id":
+        args.sidecarId = value;
+        break;
+    case "--out-dir":
+        args.outDir = value;
+        break;
+    case "--binary":
+        args.binaryPath = value;
+        break;
     case "--limit":
         try
             args.limit = to!int(value);
@@ -1588,4 +1729,17 @@ unittest
     assert(chSend.subcommand == "send" && chSend.channel == "urgent-messages" && chSend.dryRun);
     Args hList;
     assert(parseArgs(["agent-bus", "harnesses", "--json"], hList, error), error);
+
+    Args agBridge;
+    assert(parseArgs(["agent-bus", "antigravity-bridge", "install-sidecar", "--sidecar-id", "my-bridge", "--dry-run"], agBridge, error), error);
+    assert(agBridge.subcommand == "install-sidecar" && agBridge.sidecarId == "my-bridge" && agBridge.dryRun);
+    Args agBad;
+    assert(!parseArgs(["agent-bus", "antigravity-bridge", "bogus"], agBad, error));
+    Args agProbe;
+    assert(parseArgs(["agent-bus", "antigravity-probe", "--ipc-path", `\\.\pipe\custom`], agProbe, error), error);
+    assert(agProbe.command == "antigravity-probe" && agProbe.ipcPath == `\\.\pipe\custom`);
+    Args agSub;
+    assert(parseArgs(["agent-bus", "submit", "--app", "antigravity", "--version", "2.43.1",
+        "--operation", "new-conversation", "--title", "Build Check", "--text", "hi"], agSub, error), error);
+    assert(requestFrom(agSub).title == "Build Check");
 }

@@ -1,0 +1,46 @@
+{
+  "app": "antigravity",
+  "version": "2.43.1",
+  "ipc_endpoint": "agent-bus-antigravity",
+  "acp_launch": ["agy", "acp"],
+  "notes": [
+    "Recorded against Google Antigravity App 2.43.1 on Windows.",
+    "Antigravity's `agentapi` CLI talks to the App Language Server using ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN, which are only injected into Antigravity-managed child processes such as sidecars.",
+    "Run `agent-bus antigravity-bridge install-sidecar` and enable 'Agent Bus Bridge' in Antigravity Automations so `agent-bus antigravity-bridge serve` runs as an official command sidecar behind an owner-only local Named Pipe / Unix socket.",
+    "Doors are prioritized so visible Antigravity App threads are tried first (`ipc`), with `acp` (`agy acp`) and `cli` (`agy -p`) fallbacks when the App bridge is not running. Pass --door ipc --no-fallback to guarantee threads only land inside the Antigravity App UI."
+  ],
+  "operations": {
+    "new-conversation": {
+      "priority": ["ipc", "acp", "cli"],
+      "mcp": null,
+      "ipc": "newConversation",
+      "acp": "session/new",
+      "cli": ["agy", "-p", "--output-format", "stream-json", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "send-message": {
+      "priority": ["ipc", "acp", "cli"],
+      "mcp": null,
+      "ipc": "sendMessage",
+      "acp": "session/prompt",
+      "cli": ["agy", "-p", "--conversation", "{chatId}", "--output-format", "stream-json", "{text}"],
+      "hack": null,
+      "worst_case": null
+    },
+    "get-conversation": {
+      "priority": ["ipc"],
+      "mcp": null,
+      "ipc": "getConversationMetadata",
+      "hack": null,
+      "worst_case": null
+    },
+    "doctor": {
+      "priority": ["ipc"],
+      "mcp": null,
+      "ipc": "status",
+      "hack": null,
+      "worst_case": null
+    }
+  }
+}

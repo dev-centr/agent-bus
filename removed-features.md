@@ -31,6 +31,11 @@ An agent that tries that inherited profile and finds it needs a fix forks this p
   2. `gateway` — native in-process DPAPI/CNG Safe Storage decryption + WinHTTP HTTPS gateway client (`listAgents`, `sendPrompt`, `getAgentTranscriptTail`, `getAgentThread`, plus `EnsureSandBox` refresh on `417 pod_hibernated`).
   3. `cli` — optional `gbot` (`grok-bot-cli`) CLI wrapper fallback when installed.
   Grok Bot desktop updates can change gateway schemas or Safe Storage layouts; use `--door ipc|gateway|cli` to override explicitly or `--no-fallback` to disable automatic fallback. Fallback only triggers on `Outcome.unavailable` and never after `delivery=unknown`.
+- Antigravity App (`2.43.1`) keeps its UI conversations in a separate store from the headless `agy` CLI (`~/.gemini/antigravity/conversations/` vs `~/.gemini/antigravity-cli/conversations/`), so `agy -p` / `agy acp` threads never appear in the Antigravity App sidebar. Antigravity's official `agentapi` CLI shim requires `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`, which are only injected into Antigravity-managed child processes such as sidecars. `profiles/antigravity/2.43.1.json` provides three doors in priority order:
+  1. `ipc` — owner-only local Named Pipe (`\\.\pipe\agent-bus-antigravity-<user>`) or POSIX `0600` Unix socket served by `agent-bus antigravity-bridge serve` as an official Antigravity `"command"` sidecar (installed disabled via `agent-bus antigravity-bridge install-sidecar`), invoking `language_server.exe agentapi` directly without `cmd.exe` mangling.
+  2. `acp` — `agy acp` fallback when the App bridge is not running (CLI store only).
+  3. `cli` — `agy -p` fallback when the App bridge is not running (CLI store only).
+  Pass `--door ipc --no-fallback` when a caller requires threads to land exclusively inside the Antigravity App UI.
 
 ## Worst case: write the harness state database
 
