@@ -1,6 +1,12 @@
 = Changelog
 :toclevels: 3
 
+== 2027-01-01
+
+=== File-manager launch notice
+
+* Starting `agent-bus` from a file manager shows a notice window with the command output.
+
 == 2026-12-27
 
 === Channel registry & static communication-norm profiles (0.6.0)
