@@ -5,7 +5,7 @@
 		"bindbc-wgpu": "0.27.0",
 		"d2sqlite3": "1.0.0",
 		"dew": "0.1.31",
-		"dui": {"version":"85d22e355e6cb573d0178d89941fbc1efe15c79e","repository":"git+https://github.com/dlang-supplemental/dui.git"},
+		"dui": {"version":"c749a947e72ecc3369a2a5e29bdaf875ce8b66ad","repository":"git+https://github.com/dlang-supplemental/dui.git"},
 		"protorpc": "0.1.1",
 		"tgc": "0.2.1",
 		"vello-d": "0.1.8"
